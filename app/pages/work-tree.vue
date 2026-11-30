@@ -75,11 +75,82 @@ const views = computed<ViewOption[]>(() => ((graph.value.boards ?? []).length
       ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
       { id: 'all', label: 'All', tasks: new Set(graph.value.nodes.flatMap(n => n.sessions.map(t => t.id))).size, waiting: waiting.value, muted: false, reviews: false },
     ]))
+// The sidebar tree: each board with its lead nodes (roots) below it. A board shows whole, a root shows only its own subtree.
+interface TreeEntry { id: string, label: string, slot: string, count: number, waiting: number, children?: TreeEntry[] }
+const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b, i) => {
+  const inBoard = graph.value.nodes.filter(n => n.board === b.id)
+  const ids = new Set(inBoard.map(n => n.id))
+  const edgesIn = graph.value.edges.filter(e => ids.has(e.source) && ids.has(e.target))
+  const below = (from: string) => {
+    const seen = new Set<string>()
+    const queue = [from]
+    while (queue.length) {
+      const id = queue.shift()!
+      for (const e of edgesIn) {
+        if (e.source === id && !seen.has(e.target)) {
+          seen.add(e.target)
+          queue.push(e.target)
+        }
+      }
+    }
+    return inBoard.filter(n => seen.has(n.id))
+  }
+  const roots = inBoard.filter(n => !edgesIn.some(e => e.target === n.id)).map((n, j) => {
+    const under = below(n.id)
+    const things = under.filter(x => x.kind === 'pr' || x.kind === 'item')
+    return { id: `root:${b.id}|${n.id}`, label: n.title, slot: `s${i}-${j}`, count: things.length, waiting: n.items.length + things.filter(x => x.waitsForYou).length }
+  }).sort((x, y) => y.waiting - x.waiting || x.label.localeCompare(y.label))
+  return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, ...(roots.length > 1 ? { children: roots } : {}) }
+}))
+const treeEntries = computed(() => boardTree.value.flatMap(b => [b, ...(b.children ?? [])]))
+const treeItems = computed(() => boardTree.value.map(b => ({ id: b.id, label: b.label, slot: b.slot, icon: 'i-lucide-network', ...(b.children ? { children: b.children.map(c => ({ id: c.id, label: c.label, slot: c.slot, icon: 'i-lucide-git-branch' })) } : {}) })))
+
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
   // "Hidden" is opened from the menu of the header, not listed with the views.
   if (wanted === 'hidden') return 'hidden'
+  if (wanted?.startsWith('root:') && treeEntries.value.some(e => e.id === wanted)) return wanted
   return views.value.find(v => v.id === wanted)?.id ?? views.value[0]?.id ?? 'all'
+})
+const EXPANDED_KEY = 'repo-dashboard:work-tree-expanded'
+const expandedKeys = ref<string[] | null>(null)
+onMounted(() => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? 'null') as unknown
+    if (Array.isArray(stored)) expandedKeys.value = stored.filter((k): k is string => typeof k === 'string')
+  }
+  catch {
+    // Storage can be blocked or hold something else: the board of the view is open then.
+  }
+})
+/** What is open: what was remembered, and always the board of the view that is shown. */
+const treeExpanded = computed(() => {
+  const open = new Set(expandedKeys.value ?? [])
+  const wanted = view.value
+  if (wanted.startsWith('root:')) open.add(`board:${wanted.slice(5).split('|')[0]}`)
+  return [...open]
+})
+/** Clicking the item that is shown deselects it (to fold it); the canvas keeps what it shows then. */
+function onTreeValue(value: string | string[]) {
+  const id = Array.isArray(value) ? value[0] : value
+  if (id) choose(id)
+}
+function onExpanded(keys: string[]) {
+  expandedKeys.value = keys
+  try {
+    localStorage.setItem(EXPANDED_KEY, JSON.stringify(keys))
+  }
+  catch {
+    // Only for this visit then.
+  }
+}
+/** The board and the root that are shown, as a trail above the canvas. */
+const crumbs = computed(() => {
+  const entry = treeEntries.value.find(e => e.id === view.value)
+  if (!entry) return []
+  if (!view.value.startsWith('root:')) return [{ id: view.value, label: entry.label }]
+  const board = boardTree.value.find(b => b.children?.some(c => c.id === view.value))
+  return board ? [{ id: board.id, label: board.label }, { id: entry.id, label: entry.label }] : [{ id: entry.id, label: entry.label }]
 })
 function choose(id: string) {
   chosen.value = id
@@ -119,7 +190,14 @@ const shown = computed(() => (view.value === 'all'
   ? graph.value
   : view.value === 'hidden'
     ? { ...graph.value, nodes: [], edges: [] }
-    : view.value.startsWith('board:') ? boardOf(graph.value, view.value.slice(6)) : treeOf(graph.value, view.value)))
+    : view.value.startsWith('board:')
+      ? boardOf(graph.value, view.value.slice(6))
+      : view.value.startsWith('root:')
+        ? (() => {
+            const [board, nodeId] = view.value.slice(5).split('|') as [string, string]
+            return treeOf(boardOf(graph.value, board), nodeId)
+          })()
+        : treeOf(graph.value, view.value)))
 
 const nodes = ref<Node<WorkNode | LayoutGroup>[]>([])
 const edges = ref<Edge[]>([])
@@ -334,6 +412,36 @@ const LEGEND = [
             {{ s.label }}
           </PDSButton>
         </div>
+        <nav
+          v-if="crumbs.length"
+          class="flex min-w-0 shrink items-center gap-1 text-sm"
+          aria-label="Shown on the canvas"
+          data-testid="work-tree-crumbs"
+        >
+          <template
+            v-for="(c, i) in crumbs"
+            :key="c.id"
+          >
+            <span
+              v-if="i > 0"
+              aria-hidden="true"
+              class="text-foreground-muted"
+            >›</span>
+            <button
+              v-if="i < crumbs.length - 1"
+              type="button"
+              class="truncate underline underline-offset-2"
+              @click="choose(c.id)"
+            >
+              {{ c.label }}
+            </button>
+            <strong
+              v-else
+              class="truncate"
+              aria-current="location"
+            >{{ c.label }}</strong>
+          </template>
+        </nav>
         <ClientOnly>
           <PDSTooltip
             :text="statusDetail"
@@ -393,7 +501,41 @@ const LEGEND = [
       <div class="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
         <!-- The views: one per card, then Reviews, own PRs, not on a card and All. A strip that scrolls sideways on a small screen. -->
         <aside class="relative flex min-w-0 max-w-full shrink-0 flex-row gap-1 overflow-x-auto border-b border-border bg-surface p-2 md:w-64 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r">
+          <ClientOnly v-if="(graph.boards ?? []).length">
+            <PDSTree
+              class="min-w-0 flex-1"
+              size="sm"
+              label="Boards"
+              data-testid="work-tree-boards"
+              :items="treeItems"
+              :value="view"
+              :expanded="treeExpanded"
+              @update:value="onTreeValue"
+              @update:expanded="onExpanded"
+            >
+              <template
+                v-for="e in treeEntries"
+                :key="e.slot"
+                #[`${e.slot}-label`]
+              >
+                <span class="flex min-w-0 flex-1 items-center justify-between gap-2">
+                  <span class="truncate">{{ e.label }}</span>
+                  <span class="flex shrink-0 items-center gap-1 text-xs text-foreground-muted">
+                    {{ e.count }}
+                    <PDSBadge
+                      v-if="e.waiting"
+                      size="sm"
+                      color="brand"
+                    >
+                      {{ e.waiting }}<span class="sr-only"> wait for you</span>
+                    </PDSBadge>
+                  </span>
+                </span>
+              </template>
+            </PDSTree>
+          </ClientOnly>
           <nav
+            v-if="!(graph.boards ?? []).length"
             class="flex flex-row gap-1 md:flex-col"
             aria-label="Which card to show"
             data-testid="work-tree-views"

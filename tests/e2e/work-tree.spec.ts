@@ -273,6 +273,8 @@ test('fills the window: no page scroll, a toolbar of one line, the canvas takes 
 test('shows the boards, draft and ready PRs apart, and edits the topics and projects', async ({ page }) => {
   const pr = (n: number, draft: boolean) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/api#${n}@mine-pds`, board: 'mine-pds', title: `${draft ? 'Draft' : 'Ready'} PR ${n}`, draft, url: `https://github.com/acme/api/pull/${n}`, links: [] })
   const repo = { ...fixtureNode('repo:card:1:acme/api'), id: 'repo:mine-pds:acme/api', board: 'mine-pds' }
+  const web = { ...fixtureNode('repo:card:1:acme/api'), id: 'repo:mine-pds:acme/web', board: 'mine-pds', title: 'web' }
+  const webPr = { ...pr(9, false), id: 'pr:acme/web#9@mine-pds', title: 'Web PR' }
   const posts: Array<Record<string, unknown>> = []
   await page.route('**/api/work-tree**', async (route) => {
     if (route.request().method() === 'POST') {
@@ -282,22 +284,38 @@ test('shows the boards, draft and ready PRs apart, and edits the topics and proj
     return route.fulfill({
       json: {
         ...workTreeFixture,
-        boards: [{ id: 'mine-pds', title: 'My paqtdesign PRs', hint: '', prs: 2, waiting: 0 }, { id: 'others-pds', title: 'Others\' paqtdesign PRs', hint: '', prs: 0, waiting: 0 }],
+        boards: [{ id: 'mine-pds', title: 'My paqtdesign PRs', hint: '', prs: 3, waiting: 0 }, { id: 'others-pds', title: 'Others\' paqtdesign PRs', hint: '', prs: 0, waiting: 0 }],
         groups: [{ id: 'g', boards: ['lab'], title: 'G' }],
-        nodes: [repo, pr(7, false), pr(8, true)],
-        edges: [{ id: 'a', source: repo.id, target: 'pr:acme/api#7@mine-pds', kind: 'structure' }, { id: 'b', source: repo.id, target: 'pr:acme/api#8@mine-pds', kind: 'structure' }],
+        nodes: [repo, web, pr(7, false), pr(8, true), webPr],
+        edges: [{ id: 'a', source: repo.id, target: 'pr:acme/api#7@mine-pds', kind: 'structure' }, { id: 'b', source: repo.id, target: 'pr:acme/api#8@mine-pds', kind: 'structure' }, { id: 'c', source: web.id, target: webPr.id, kind: 'structure' }],
       },
     })
   })
+  // The first board is open, with its roots (a node per repo) below it.
+  await page.addInitScript(() => localStorage.setItem('repo-dashboard:work-tree-expanded', JSON.stringify(['board:mine-pds'])))
   await page.goto('/work-tree')
-  const buttons = page.getByTestId('work-tree-views').locator('button')
-  await expect(buttons).toHaveCount(2)
-  await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  const tree = page.getByTestId('work-tree-boards')
+  await expect(tree).toContainText('My paqtdesign PRs')
+  await expect(tree).toContainText('Others')
+  await expect(tree.getByRole('treeitem', { name: /^api\b/ })).toBeVisible()
+  await expect(tree.getByRole('treeitem', { name: /^web\b/ })).toBeVisible()
+  await expect(page.getByTestId('work-tree-crumbs')).toHaveText('My paqtdesign PRs')
   await page.locator('.vue-flow__controls-fitview').click()
   await expect(page.getByTestId('work-node-pr:acme/api#7@mine-pds')).toContainText('Ready')
   await expect(page.getByTestId('work-node-pr:acme/api#8@mine-pds')).toContainText('Draft')
   await expect(page.getByTestId('work-node-pr:acme/api#8@mine-pds')).toHaveClass(/work-node--draft/)
   await expect(page.getByTestId('work-node-pr:acme/api#7@mine-pds')).not.toHaveClass(/work-node--draft/)
+
+  // A root shows only its own part of the board, the trail says which, and the choice is remembered.
+  await tree.getByRole('treeitem', { name: /^web\b/ }).click()
+  await expect(page.getByTestId('work-tree-crumbs')).toContainText('My paqtdesign PRs')
+  await expect(page.getByTestId('work-tree-crumbs')).toContainText('web')
+  await expect(page.getByTestId('work-node-pr:acme/web#9@mine-pds')).toBeVisible()
+  await expect(page.getByTestId('work-node-pr:acme/api#7@mine-pds')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('work-tree-crumbs')).toContainText('web')
+  await page.getByTestId('work-tree-crumbs').getByRole('button', { name: 'My paqtdesign PRs' }).click()
+  await expect(page.getByTestId('work-tree-crumbs')).toHaveText('My paqtdesign PRs')
 
   await openMenu(page, /Topics and projects/)
   const panel = page.getByTestId('work-tree-groups')

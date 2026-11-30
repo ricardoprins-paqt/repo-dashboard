@@ -282,8 +282,10 @@ const LEGEND = [
           :data-testid="`work-view-${v.id}`"
           @click="choose(v.id)"
         >
-          {{ short(v.label) }}<template v-if="v.waiting">
-            · {{ v.waiting }}
+          {{ short(v.label) }}<template v-if="v.reviews && v.waiting">
+            · {{ v.waiting }} to review
+          </template><template v-else-if="v.waiting">
+            · {{ v.waiting }} wait
           </template>
         </PDSButton>
       </div>

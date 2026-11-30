@@ -3,13 +3,13 @@ import type { WorkEdge, WorkNode, WorkNodeKind } from '#shared/types/work-tree'
 
 /** A node's size on the canvas, by kind; Vue Flow draws the real node at this size. */
 export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> = {
-  card: { width: 260, height: 96 },
-  task: { width: 260, height: 98 },
-  pr: { width: 260, height: 98 },
-  decision: { width: 260, height: 104 },
-  question: { width: 260, height: 104 },
-  review: { width: 260, height: 104 },
-  conflict: { width: 260, height: 104 },
+  card: { width: 280, height: 128 },
+  task: { width: 280, height: 128 },
+  pr: { width: 280, height: 128 },
+  decision: { width: 280, height: 134 },
+  question: { width: 280, height: 134 },
+  review: { width: 280, height: 134 },
+  conflict: { width: 280, height: 134 },
 }
 
 export interface Position { x: number, y: number }

@@ -1,6 +1,6 @@
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
 import type { Card } from '../../shared/types/focus.ts'
-import type { WorkEdge, WorkEdgeKind, WorkNode, WorkNodeKind, WorkPrInfo, WorkScope } from '../../shared/types/work-tree.ts'
+import type { WorkEdge, WorkEdgeKind, WorkLink, WorkNode, WorkNodeKind, WorkPrInfo, WorkScope } from '../../shared/types/work-tree.ts'
 
 /** A task with this many open items or more shows them as one node. */
 export const GROUP_ITEMS_FROM = 4
@@ -48,6 +48,12 @@ export function cardOf(task: InboxTask): number | null {
   return best
 }
 
+/** "repo #12" for a PR key. */
+const prLabel = (key: string) => `${key.split('#')[0]!.split('/')[1] ?? key} #${key.split('#')[1]}`
+const prLink = (key: string, info?: WorkPrInfo): WorkLink => ({ label: prLabel(key), url: info?.url ?? `https://github.com/${key.split('#')[0]}/pull/${key.split('#')[1]}`, route: null })
+const itemLink = (id: number): WorkLink => ({ label: `I-${id}`, url: null, route: `/inbox#I-${id}` })
+const taskLink = (id: number): WorkLink => ({ label: `T-${id}`, url: null, route: `/inbox#task-${id}` })
+
 const DEFAULT_BRANCHES = new Set(['main', 'master', 'develop', 'stage', 'staging', 'production', 'lab/main', 'next'])
 
 /** Whether a branch is one a PR normally targets, so a PR on it is not stacked on another PR. */
@@ -55,7 +61,7 @@ export const isBaseBranch = (name: string) => DEFAULT_BRANCHES.has(name)
 
 export interface WorkTreeInput {
   tasks: InboxTask[]
-  cards: Array<Pick<Card, 'id' | 'title' | 'status' | 'position' | 'updated'>>
+  cards: Array<Pick<Card, 'id' | 'title' | 'status' | 'position' | 'updated'> & { links?: Card['links'] }>
   /** What GitHub says, by "org/repo#123"; PRs missing here show with what the inbox knows. */
   prs: Map<string, WorkPrInfo>
   scope?: WorkScope
@@ -87,7 +93,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     return nodes.get(n.id)!
   }
   const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, url: null, route: null, ...n,
+    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, waiting: 0, links: [], url: null, route: null, ...n,
   })
 
   // Which tasks are in the picture.
@@ -104,13 +110,29 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
 
   // The items that wait for Ricardo, per PR, to mark the PR.
   const reviewOfPr = new Set<string>()
+  const ensureCard = (card: WorkTreeInput['cards'][number]): string => {
+    node(base({
+      id: `card:${card.id}`,
+      kind: 'card',
+      title: card.title,
+      since: card.updated,
+      status: card.status,
+      muted: card.status !== 'focused',
+      route: '/focus',
+      links: [{ label: 'On the focus page', url: null, route: '/focus' }, ...(card.links ?? []).filter(l => l.url).map(l => ({ label: l.label || l.url, url: l.url, route: null }))],
+    }))
+    return `card:${card.id}`
+  }
   const cardNodeFor = (task: InboxTask): string => {
     const id = cardOf(task)
     const card = id !== null ? cardById.get(id) : undefined
-    if (!card) return 'card:none'
-    node(base({ id: `card:${card.id}`, kind: 'card', title: card.title, since: card.updated, muted: card.status !== 'focused', route: '/focus' }))
-    return `card:${card.id}`
+    return card ? ensureCard(card) : 'card:none'
   }
+
+  // Who refers to a PR: the tasks that mention it and the items about it.
+  const prTasks = new Map<string, Set<number>>()
+  const prItems = new Map<string, Set<number>>()
+  const mention = (map: Map<string, Set<number>>, key: string, id: number) => map.set(key, (map.get(key) ?? new Set<number>()).add(id))
 
   const prNode = (key: string, external: boolean): string => {
     const info = input.prs.get(key)
@@ -141,7 +163,13 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
       session: task.session,
       since: task.updated,
       muted: task.status === 'parked',
+      status: task.status,
       route: `/inbox#task-${task.id}`,
+      links: [
+        taskLink(task.id),
+        ...taskPrKeys(task).filter(prOpen).slice(0, 4).map(k => prLink(k, input.prs.get(k))),
+        ...(task.links ?? []).filter(l => l.url && !prKey(l.url)).slice(0, 2).map(l => ({ label: l.label || l.url, url: l.url, route: null })),
+      ],
     }))
     const card = cardNodeFor(task)
 
@@ -149,6 +177,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     const keys = taskPrKeys(task).filter(prOpen)
     for (const key of keys) {
       prNode(key, false)
+      mention(prTasks, key, task.id)
       edge(taskId, `pr:${key}`, 'structure')
     }
 
@@ -169,6 +198,11 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
         critical,
         count,
         route: `/inbox#I-${first.id}`,
+        links: [
+          ...list.slice(0, 4).map(i => itemLink(i.id)),
+          taskLink(task.id),
+          ...[...new Set(list.flatMap(i => (i.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).filter((k): k is string => k !== null && prOpen(k))))].slice(0, 4).map(k => prLink(k, input.prs.get(k))),
+        ],
       }))
       // The PRs the items are about.
       for (const item of list) {
@@ -176,6 +210,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
           const key = a.type === 'pr' ? prKey(a.url) : null
           if (!key || !prOpen(key)) continue
           prNode(key, false)
+          mention(prItems, key, item.id)
           const nodeKind = kindOfItem(item)
           if (nodeKind === 'review') reviewOfPr.add(key)
           edge(id, `pr:${key}`, item.kind === 'conflict' ? 'conflict' : 'waits')
@@ -228,12 +263,44 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     }
   }
 
+  // The links of a PR: itself, the tasks that mention it and the items about it.
+  for (const [id, n] of nodes) {
+    if (n.kind !== 'pr') continue
+    const key = id.slice(3)
+    n.links = [prLink(key, input.prs.get(key)), ...[...(prTasks.get(key) ?? [])].slice(0, 3).map(taskLink), ...[...(prItems.get(key) ?? [])].slice(0, 3).map(itemLink)]
+  }
+
   // Ricardo has to review: asked on GitHub, or an open review item names the PR.
   for (const [id, n] of nodes) {
     if (n.kind !== 'pr') continue
     const info = input.prs.get(id.slice(3))
     if (info?.reviewRequested || reviewOfPr.has(id.slice(3))) n.waitsForYou = true
   }
+
+  // Every focused card has a place, also when nothing is open under it.
+  for (const card of input.cards) if (card.status === 'focused') ensureCard(card)
+
+  // What is under each card: its tasks, and how many things under it wait for Ricardo.
+  const below = (from: string) => {
+    const seen = new Set<string>()
+    const queue = [from]
+    while (queue.length) {
+      const id = queue.shift()!
+      for (const e of edges.values()) {
+        if (e.source === id && !seen.has(e.target)) {
+          seen.add(e.target)
+          queue.push(e.target)
+        }
+      }
+    }
+    return [...seen].map(id => nodes.get(id)).filter((n): n is WorkNode => n !== undefined)
+  }
+  const countFor = (cardNode: WorkNode) => {
+    const under = below(cardNode.id)
+    cardNode.tasks = under.filter(n => n.kind === 'task').length
+    cardNode.waiting = under.filter(n => n.waitsForYou).length
+  }
+  for (const n of nodes.values()) if (n.kind === 'card') countFor(n)
 
   // The tops: the cards in Ricardo's order, then "Not on a card".
   const roots: WorkNode[] = []
@@ -242,7 +309,9 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     if (n) roots.push(n)
   }
   if ([...edges.values()].some(e => e.source === 'card:none')) {
-    roots.push(base({ id: 'card:none', kind: 'card', title: 'Not on a card', muted: true }))
+    const none = base({ id: 'card:none', kind: 'card', title: 'Not on a card', muted: true, status: 'none', route: '/focus' })
+    countFor(none)
+    roots.push(none)
   }
   const rest = [...nodes.values()].filter(n => n.kind !== 'card')
   const ordered = [...roots, ...rest]

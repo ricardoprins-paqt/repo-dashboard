@@ -3,7 +3,7 @@ import type { WorkEdge, WorkNode, WorkNodeKind } from '../../shared/types/work-t
 import { layoutWorkTree, NODE_SIZE } from '../../app/utils/work-tree-layout'
 
 const node = (id: string, kind: WorkNodeKind = 'task'): WorkNode => ({
-  id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, url: null, route: null,
+  id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, waiting: 0, links: [], url: null, route: null,
 })
 const edge = (source: string, target: string): WorkEdge => ({ id: `${source}->${target}`, source, target, kind: 'structure' })
 

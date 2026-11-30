@@ -14,6 +14,8 @@ test('shows the tree: what waits for Ricardo stands out, stacked PRs and blocked
 
   await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes')
   await expect(page.getByTestId('work-tree-summary')).toContainText('2 wait for you')
+  await expect(page.getByTestId('work-node-card:1')).toContainText('Focused')
+  await expect(page.getByTestId('work-node-card:1')).toContainText('1 task · 2 wait for you')
   await expect(page.getByRole('link', { name: 'Work tree' }).first()).toBeVisible()
 
   const decision = page.getByTestId('work-node-item:10')
@@ -34,9 +36,10 @@ test('opens a PR on GitHub and an item on the inbox', async ({ page }) => {
   await page.goto('/work-tree')
   // Nodes out of view are not drawn: show everything first (a small screen starts on the first card).
   await page.locator('.vue-flow__controls-fitview').click()
-  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link')).toHaveAttribute('href', 'https://github.com/acme/app/pull/2')
-  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link')).toHaveAttribute('target', '_blank')
-  await expect(page.getByTestId('work-node-item:10').getByRole('link')).toHaveAttribute('href', '/inbox#I-10')
+  // The title is the first link of a node.
+  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/app/pull/2')
+  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('target', '_blank')
+  await expect(page.getByTestId('work-node-item:10').getByRole('link').first()).toHaveAttribute('href', '/inbox#I-10')
 })
 
 test('keeps the zoom and position when the data changes', async ({ page }) => {
@@ -65,4 +68,47 @@ test('shows an error when the status service does not answer', async ({ page }) 
   await page.route('**/api/work-tree**', route => route.fulfill({ json: { available: false, error: 'The status service does not answer (x)', nodes: [], edges: [], scope: 'active', hiddenWaiting: 0, generatedAt: '2026-11-30T09:00:00Z' } }))
   await page.goto('/work-tree')
   await expect(page.getByText('The status service does not answer').first()).toBeVisible()
+})
+
+test('has a view per card, remembers the choice and shows only that card\'s tree', async ({ page }) => {
+  const second = [
+    { ...workTreeFixture.nodes[0]!, id: 'card:2', title: 'Another card', status: 'parked', muted: true, tasks: 1, waiting: 0 },
+    { ...workTreeFixture.nodes[2]!, id: 'task:2', title: 'Other task', route: '/inbox#task-2' },
+  ]
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      nodes: [...workTreeFixture.nodes, ...second],
+      edges: [...workTreeFixture.edges, { id: 'card:2->task:2', source: 'card:2', target: 'task:2', kind: 'structure' }],
+    },
+  }))
+  await page.goto('/work-tree')
+  const views = page.getByTestId('work-tree-views')
+  const buttons = views.locator('pds-button')
+  await expect(buttons).toHaveCount(3)
+  await expect(buttons.nth(0)).toContainText('Ship the widgets')
+  await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes')
+
+  await buttons.filter({ hasText: 'Another card' }).click()
+  await expect(page.getByTestId('work-tree-summary')).toContainText('2 nodes')
+  await expect(page.getByTestId('work-node-task:2')).toBeVisible()
+  await expect(page.getByTestId('work-node-task:1')).toHaveCount(0)
+
+  await page.reload()
+  await expect(buttons.filter({ hasText: 'Another card' })).toHaveAttribute('aria-pressed', 'true')
+  await buttons.filter({ hasText: 'All' }).click()
+  await expect(page.getByTestId('work-tree-summary')).toContainText('8 nodes')
+})
+
+test('every node links to what it refers to', async ({ page }) => {
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const links = (id: string) => page.getByTestId(`work-node-${id}`).getByRole('group', { name: 'Links' }).getByRole('link')
+  await expect(links('card:1')).toHaveText(['On the focus page', 'Plan ↗'])
+  await expect(links('card:1').nth(1)).toHaveAttribute('href', 'https://example.com/plan')
+  await expect(links('item:10')).toHaveText(['I-10', 'T-1'])
+  await expect(links('item:10').first()).toHaveAttribute('href', '/inbox#I-10')
+  await expect(links('pr:acme/app#2')).toHaveText(['app #2 ↗', 'T-1'])
+  await expect(links('pr:acme/app#2').first()).toHaveAttribute('target', '_blank')
 })

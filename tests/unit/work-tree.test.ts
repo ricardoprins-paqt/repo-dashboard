@@ -58,7 +58,7 @@ describe('the work tree', () => {
       cards: [{ id: 8, title: 'Second', status: 'focused', position: 2, updated: '' }, { id: 7, title: 'First', status: 'focused', position: 1, updated: '' }],
       prs: new Map(),
     })
-    expect(ids(nodes).filter(i => i.startsWith('card:'))).toEqual(['card:7', 'card:none'])
+    expect(ids(nodes).filter(i => i.startsWith('card:'))).toEqual(['card:7', 'card:8', 'card:none'])
     expect(hasEdge(edges, 'card:7', 'task:1')).toBe(true)
     expect(hasEdge(edges, 'card:none', 'task:2')).toBe(true)
   })
@@ -212,5 +212,49 @@ describe('what GitHub says about a PR', () => {
 describe('PR keys of odd URLs', () => {
   it('does not read a number from a URL with a hash in the repo name', () => {
     expect(prKey('https://github.com/a/b#x/pull/1')).toBeNull()
+  })
+})
+
+describe('links and counts on the nodes', () => {
+  it('keeps a focused card without open work, and leaves out a parked card without any', () => {
+    const cards = [{ id: 1, title: 'Focused', status: 'focused' as const, position: 1, updated: '' }, { id: 2, title: 'Parked', status: 'parked' as const, position: 2, updated: '' }]
+    const { nodes } = buildWorkTree({ tasks: [], cards, prs: new Map() })
+    expect(ids(nodes)).toEqual(['card:1'])
+    expect(nodes[0]).toMatchObject({ tasks: 0, waiting: 0, status: 'focused' })
+  })
+
+  it('gives a card its status, what is under it and what waits for Ricardo, and its own links', () => {
+    const decision = item({ kind: 'decision', card_id: 7 })
+    const { nodes } = buildWorkTree({
+      tasks: [task(1, { items: [decision] }), task(2, { items: [item({ kind: 'fyi', card_id: 7 })] })],
+      cards: [{ id: 7, title: 'Card', status: 'focused', position: 1, updated: '', links: [{ label: 'Plan', url: 'https://example.com/plan' }] }],
+      prs: new Map(),
+    })
+    const card = nodes.find(x => x.id === 'card:7')!
+    expect(card).toMatchObject({ status: 'focused', tasks: 2, waiting: 1 })
+    expect(card.links).toEqual([{ label: 'On the focus page', url: null, route: '/focus' }, { label: 'Plan', url: 'https://example.com/plan', route: null }])
+  })
+
+  it('counts "Not on a card" too', () => {
+    const { nodes } = buildWorkTree({ tasks: [task(1)], cards: [], prs: new Map() })
+    expect(nodes.find(x => x.id === 'card:none')).toMatchObject({ tasks: 1, waiting: 0, status: 'none' })
+  })
+
+  it('links a task to itself and its PRs, an item to itself, its task and its PRs, and a PR to itself, its tasks and its items', () => {
+    const review = item({ kind: 'review', anchors: [{ type: 'pr', url: url(5) }] })
+    const { nodes } = buildWorkTree({ tasks: [task(1, { pr_url: url(5), links: [{ label: 'Plan', url: 'https://example.com/plan' }], items: [review] })], cards: [], prs: prs(pr(5)) })
+    const labels = (id: string) => nodes.find(x => x.id === id)!.links.map(l => l.label)
+    expect(labels('task:1')).toEqual(['T-1', 'app #5', 'Plan'])
+    expect(labels(`item:${review.id}`)).toEqual([`I-${review.id}`, 'T-1', 'app #5'])
+    expect(labels('pr:acme/app#5')).toEqual(['app #5', 'T-1', `I-${review.id}`])
+    expect(nodes.find(x => x.id === 'pr:acme/app#5')!.links[0]).toMatchObject({ url: url(5), route: null })
+    expect(nodes.find(x => x.id === 'task:1')!.links[0]).toMatchObject({ url: null, route: '/inbox#task-1' })
+  })
+
+  it('lists the first items of a group, each with its own link', () => {
+    const many = Array.from({ length: 6 }, () => item({ kind: 'decision' }))
+    const { nodes } = buildWorkTree({ tasks: [task(1, { items: many })], cards: [], prs: new Map() })
+    const group = nodes.find(x => x.id === 'items:1')!
+    expect(group.links.slice(0, 4).map(l => l.route)).toEqual(many.slice(0, 4).map(i => `/inbox#I-${i.id}`))
   })
 })

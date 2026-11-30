@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Handle, Position } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
-import type { WorkNode, WorkNodeKind } from '#shared/types/work-tree'
+import type { WorkLink, WorkNode, WorkNodeKind } from '#shared/types/work-tree'
 
-/** One node of the work tree: what it is, its title, who and how old, and a clear mark when it waits for Ricardo. */
+/**
+ * One node of the work tree: what it is, its title, who and how old, a clear mark when it waits for Ricardo, and a visible link
+ * for everything it refers to (the item, the task, the PRs, a card's own links).
+ */
 const props = defineProps<NodeProps<WorkNode>>()
 
 const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 'info' | undefined }> = {
@@ -19,8 +22,16 @@ const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 
 const NuxtLink = resolveComponent('NuxtLink')
 const node = computed(() => props.data)
 const kind = computed(() => KIND[node.value.kind])
-const href = computed(() => node.value.url ?? node.value.route)
-const external = computed(() => node.value.url !== null)
+/** The title opens the thing the node is about: the PR on GitHub, the item or task or card in the dashboard. */
+const titleLink = computed<WorkLink>(() => ({ label: node.value.title, url: node.value.url, route: node.value.route }))
+const hasTitleLink = computed(() => titleLink.value.url !== null || titleLink.value.route !== null)
+const cardCounts = computed(() => {
+  const n = node.value
+  if (n.kind !== 'card') return null
+  const tasks = `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'}`
+  return n.waiting ? `${tasks} · ${n.waiting} wait for you` : `${tasks} · nothing waits for you`
+})
+const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
 </script>
 
 <template>
@@ -37,15 +48,7 @@ const external = computed(() => node.value.url !== null)
       :position="Position.Top"
       class="work-handle"
     />
-    <component
-      :is="external ? 'a' : NuxtLink"
-      v-if="href"
-      :href="external ? href : undefined"
-      :to="external ? undefined : href"
-      :target="external ? '_blank' : undefined"
-      :rel="external ? 'noopener' : undefined"
-      class="work-node__link"
-    >
+    <div class="work-node__body">
       <span class="work-node__top">
         <PDSBadge
           size="sm"
@@ -53,6 +56,13 @@ const external = computed(() => node.value.url !== null)
           :color="kind.color"
         >
           {{ kind.label }}
+        </PDSBadge>
+        <PDSBadge
+          v-if="statusLabel"
+          size="sm"
+          appearance="outlined"
+        >
+          {{ statusLabel }}
         </PDSBadge>
         <PDSBadge
           v-if="node.critical"
@@ -73,12 +83,60 @@ const external = computed(() => node.value.url !== null)
           class="work-node__meta"
         >someone else's</span>
       </span>
-      <span class="work-node__title">{{ node.title }}</span>
+      <component
+        :is="titleLink.url !== null ? 'a' : NuxtLink"
+        v-if="hasTitleLink"
+        :href="titleLink.url ?? undefined"
+        :to="titleLink.url === null ? titleLink.route : undefined"
+        :target="titleLink.url !== null ? '_blank' : undefined"
+        :rel="titleLink.url !== null ? 'noopener' : undefined"
+        class="work-node__title work-node__title--link"
+      >
+        {{ node.title }}
+      </component>
+      <span
+        v-else
+        class="work-node__title"
+      >{{ node.title }}</span>
+      <span
+        v-if="cardCounts"
+        class="work-node__counts"
+        :class="{ 'work-node__counts--waits': node.waiting > 0 }"
+      >{{ cardCounts }}</span>
       <span
         v-if="node.subtitle || node.since"
         class="work-node__meta"
-      >{{ node.subtitle }}<template v-if="node.since"> · {{ relativeTime(node.since) }}</template></span>
-    </component>
+      >{{ node.subtitle }}<template v-if="node.subtitle && node.since"> · </template><template v-if="node.since">{{ relativeTime(node.since) }}</template></span>
+      <span
+        v-if="node.links.length"
+        class="work-node__links"
+        role="group"
+        aria-label="Links"
+      >
+        <template
+          v-for="l in node.links"
+          :key="`${l.label}|${l.url ?? l.route}`"
+        >
+          <a
+            v-if="l.url"
+            :href="l.url"
+            target="_blank"
+            rel="noopener"
+            class="work-link"
+            :title="`${l.label} (opens in a new tab)`"
+          >{{ l.label }}<span aria-hidden="true"> ↗</span></a>
+          <NuxtLink
+            v-else-if="l.route"
+            :to="l.route"
+            class="work-link"
+          >{{ l.label }}</NuxtLink>
+        </template>
+        <span
+          v-if="node.count > node.links.filter(x => x.label.startsWith('I-')).length && node.count > 1"
+          class="work-node__meta"
+        >+{{ node.count - node.links.filter(x => x.label.startsWith('I-')).length }} more in the inbox</span>
+      </span>
+    </div>
     <Handle
       type="source"
       :position="Position.Bottom"
@@ -100,19 +158,12 @@ const external = computed(() => node.value.url !== null)
   overflow: hidden;
 }
 
-.work-node__link {
+.work-node__body {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   block-size: 100%;
   padding: 0.5rem 0.625rem;
-  color: inherit;
-  text-decoration: none;
-}
-
-.work-node__link:focus-visible {
-  outline: 2px solid var(--pds-color-brand);
-  outline-offset: -3px;
 }
 
 .work-node__top {
@@ -130,8 +181,22 @@ const external = computed(() => node.value.url !== null)
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.25;
+  color: inherit;
+  text-decoration: none;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.work-node__title--link:hover { text-decoration: underline; }
+
+.work-node__counts {
+  font-size: 0.75rem;
+  color: var(--pds-color-foreground-muted);
+}
+
+.work-node__counts--waits {
+  color: var(--pds-color-foreground);
+  font-weight: 600;
 }
 
 .work-node__meta {
@@ -140,6 +205,30 @@ const external = computed(() => node.value.url !== null)
   font-size: 0.6875rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.work-node__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.5rem;
+  margin-block-start: auto;
+  max-block-size: 2.4rem;
+  overflow: hidden;
+}
+
+.work-link {
+  color: var(--pds-color-info-text, var(--pds-color-foreground));
+  font-size: 0.6875rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.work-link:hover { text-decoration-thickness: 2px; }
+
+.work-node a:focus-visible {
+  outline: 2px solid var(--pds-color-brand);
+  outline-offset: 1px;
 }
 
 .work-node--card {
@@ -165,7 +254,7 @@ const external = computed(() => node.value.url !== null)
   box-shadow: 0 0 0 2px var(--pds-color-danger);
 }
 
-.work-node--muted:not(.work-node--waits):not(.work-node--critical) { opacity: 0.7; }
+.work-node--muted:not(.work-node--waits):not(.work-node--critical) { opacity: 0.75; }
 .work-node--external { border-style: dashed; }
 
 .work-handle {

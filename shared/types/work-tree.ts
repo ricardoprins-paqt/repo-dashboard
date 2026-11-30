@@ -2,6 +2,15 @@
 
 export type WorkNodeKind = 'card' | 'task' | 'pr' | 'decision' | 'question' | 'review' | 'conflict'
 
+/** A visible link on a node: to the dashboard (route) or to GitHub or another site (url). */
+export interface WorkLink {
+  label: string
+  /** Opens in a new tab. */
+  url: string | null
+  /** Opens inside the dashboard. */
+  route: string | null
+}
+
 export interface WorkNode {
   id: string
   kind: WorkNodeKind
@@ -21,6 +30,13 @@ export interface WorkNode {
   external: boolean
   /** More than one item grouped into this node. */
   count: number
+  /** A card: focused or parked. A task: its status. */
+  status: string | null
+  /** A card: how many tasks are under it, and how many things under it wait for Ricardo. */
+  tasks: number
+  waiting: number
+  /** Everything the node refers to: the item, the task, the PRs, the card's own links. */
+  links: WorkLink[]
   /** Opens in a new tab (a PR). */
   url: string | null
   /** Opens inside the dashboard (an item or a task on the inbox). */

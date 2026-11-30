@@ -26,6 +26,8 @@ const { data, refresh, status } = await useFetch<WorkTreeResponse>('/api/work-tr
 
 const graph = computed(() => data.value ?? { available: true, nodes: [], edges: [], scope: scope.value, hiddenWaiting: 0, generatedAt: '' } as WorkTreeResponse)
 const waiting = computed(() => graph.value.nodes.filter(n => n.waitsForYou).length)
+/** What waits for Ricardo in the view that is shown. */
+const waitingShown = computed(() => shown.value.nodes.filter(n => n.waitsForYou).length)
 
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
@@ -49,13 +51,67 @@ const EDGE_TEXT: Record<WorkEdge['kind'], string> = {
   conflict: 'conflicts with',
 }
 
+// One view per card (and "Not on a card"): only that card's tree is drawn, so it fits at a readable size. "All" shows everything.
+const VIEW_KEY = 'repo-dashboard:work-tree-view'
+const remembered = ref<string | null>(null)
+const chosen = ref<string | null>(null)
+onMounted(() => {
+  try {
+    remembered.value = localStorage.getItem(VIEW_KEY)
+  }
+  catch {
+    // Storage can be blocked: the first card then opens.
+  }
+})
+
+interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean }
+const views = computed<ViewOption[]>(() => [
+  ...graph.value.nodes.filter(n => n.kind === 'card').map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted })),
+  { id: 'all', label: 'All', tasks: graph.value.nodes.filter(n => n.kind === 'task').length, waiting: waiting.value, muted: false },
+])
+const view = computed(() => {
+  const wanted = chosen.value ?? remembered.value
+  return views.value.find(v => v.id === wanted)?.id ?? views.value[0]?.id ?? 'all'
+})
+function choose(id: string) {
+  chosen.value = id
+  try {
+    localStorage.setItem(VIEW_KEY, id)
+  }
+  catch {
+    // The choice then only lasts for this visit.
+  }
+}
+const short = (text: string) => (text.length > 30 ? `${text.slice(0, 29)}…` : text)
+
+/** A card with everything under it. */
+function treeOf(g: WorkTreeResponse, cardId: string): WorkTreeResponse {
+  const keep = new Set([cardId])
+  const queue = [cardId]
+  while (queue.length) {
+    const id = queue.shift()!
+    for (const e of g.edges) {
+      if (e.source === id && !keep.has(e.target)) {
+        keep.add(e.target)
+        queue.push(e.target)
+      }
+    }
+  }
+  return { ...g, nodes: g.nodes.filter(n => keep.has(n.id)), edges: g.edges.filter(e => keep.has(e.source) && keep.has(e.target)) }
+}
+const shown = computed(() => (view.value === 'all' ? graph.value : treeOf(graph.value, view.value)))
+
 const nodes = ref<Node<WorkNode>[]>([])
 const edges = ref<Edge[]>([])
 const { fitView, onNodesInitialized } = useVueFlow()
 
-// Lay out again whenever the data changes; the viewport (zoom and position) is only fitted once, for the first data.
-let fitted = false
-watch(graph, (g) => {
+// Lay out again whenever the data or the view changes. The viewport (zoom and position) is only fitted for a new view; a refresh
+// of the same view keeps it.
+let needFit = true
+watch(view, () => {
+  needFit = true
+})
+watch(shown, (g) => {
   const positions = layoutWorkTree(g.nodes, g.edges)
   const title = new Map(g.nodes.map(n => [n.id, n.title]))
   nodes.value = g.nodes.map(n => ({
@@ -83,30 +139,10 @@ watch(graph, (g) => {
   }))
 }, { immediate: true })
 
-/** The first card with everything under it: what Ricardo most likely wants to see first. */
-function firstCardTree(g: WorkTreeResponse): string[] {
-  const root = g.nodes.find(n => n.kind === 'card' && !n.muted) ?? g.nodes.find(n => n.kind === 'card')
-  if (!root) return []
-  const seen = new Set([root.id])
-  const queue = [root.id]
-  while (queue.length) {
-    const id = queue.shift()!
-    for (const e of g.edges) {
-      if (e.source === id && !seen.has(e.target)) {
-        seen.add(e.target)
-        queue.push(e.target)
-      }
-    }
-  }
-  return [...seen]
-}
-
-// The first view is the first card's tree at a readable size; the "fit" control shows everything.
 onNodesInitialized(() => {
-  if (fitted || !nodes.value.length) return
-  fitted = true
-  const first = firstCardTree(graph.value)
-  void fitView({ padding: 0.15, minZoom: 0.4, maxZoom: 1, ...(first.length > 1 ? { nodes: first } : {}) })
+  if (!needFit || !nodes.value.length) return
+  needFit = false
+  void fitView({ padding: 0.12, minZoom: view.value === 'all' ? 0.05 : 0.1, maxZoom: 1 })
 })
 
 const miniMapColor = (node: Node<WorkNode>) => {
@@ -160,7 +196,9 @@ const LEGEND = [
             Loading…
           </template>
           <template v-else>
-            {{ graph.nodes.length }} nodes · <strong class="text-foreground">{{ waiting }} wait for you</strong><template v-if="graph.hiddenWaiting">
+            {{ shown.nodes.length }} nodes · <strong class="text-foreground">{{ waitingShown }} wait for you</strong><template v-if="waitingShown !== waiting">
+              ({{ waiting }} in all)
+            </template><template v-if="graph.hiddenWaiting">
               (+{{ graph.hiddenWaiting }} parked tasks that wait for you: "All open work")
             </template> · updated <RelativeTime :at="graph.generatedAt" />
           </template>
@@ -172,6 +210,28 @@ const LEGEND = [
           @click="refresh()"
         >
           Refresh
+        </PDSButton>
+      </div>
+
+      <div
+        class="flex flex-wrap gap-1"
+        role="group"
+        aria-label="Which card to show"
+        data-testid="work-tree-views"
+      >
+        <PDSButton
+          v-for="v in views"
+          :key="v.id"
+          size="sm"
+          :appearance="view === v.id ? 'solid' : 'outlined'"
+          :aria-pressed="view === v.id"
+          :title="v.label"
+          :data-testid="`work-view-${v.id}`"
+          @click="choose(v.id)"
+        >
+          {{ short(v.label) }}<template v-if="v.waiting">
+            · {{ v.waiting }}
+          </template>
         </PDSButton>
       </div>
 

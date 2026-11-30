@@ -110,13 +110,11 @@
   font-weight: 600;
 }
 
-/* A small uppercase label above a value (stat tiles, "Now"/"Loop"). */
+/* The small label above a value (stat tiles, "Now"/"Loop"): sentence case, so it reads as a word and not as a banner. */
 @utility eyebrow {
-  font-size: var(--text-xs);
-  line-height: var(--text-xs--line-height);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  font-weight: 500;
   color: var(--pds-color-foreground-muted);
 }
 

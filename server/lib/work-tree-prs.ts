@@ -188,25 +188,36 @@ export async function fetchStackParents(prs: Iterable<WorkPrInfo>, viewer: strin
 }
 
 /** A PR found by a GitHub search. */
-interface Hit {
+export interface Hit {
   repository: { nameWithOwner: string }
   number: number
   createdAt: string
+  isDraft?: boolean
   author: { login: string, is_bot?: boolean } | null
 }
 
+/** One GitHub search: its cache key, the flags, search terms (a `-author:x` exclusion) and whether it looks at open PRs only. */
+export interface SearchRequest { key: string, flags: string[], terms?: string[], any?: boolean }
+export type SearchRunner = (request: SearchRequest) => Promise<Hit[]>
+
 const SEARCH_TTL_MS = 180_000
+const DAY_MS = 24 * 3600_000
 /** Review requests older than this are left out: they are old noise. */
-const REVIEW_MAX_AGE_MS = 90 * 24 * 3600_000
+const REVIEW_MAX_AGE_MS = 90 * DAY_MS
+/** A repo counts as "involved" when Ricardo opened, reviewed or commented on a PR in it within this time. */
+const INVOLVED_MAX_AGE_MS = 90 * DAY_MS
 const OWN_OWNERS = ['paqtdesign', 'paqtcom', 'ricardoprins-paqt']
+/** The organisation whose repos Ricardo is only sometimes part of: its colleagues' PRs show for the repos he was involved in. */
+const INVOLVED_OWNER = 'paqtcom'
 
 const searchCache = new Map<string, { at: number, hits: Hit[] }>()
 
-async function search(key: string, args: string[]): Promise<Hit[]> {
+/** The real search, through gh, kept for three minutes. */
+export const ghSearch: SearchRunner = async ({ key, flags, terms = [], any = false }) => {
   const hit = searchCache.get(key)
   if (hit && Date.now() - hit.at < SEARCH_TTL_MS) return hit.hits
   try {
-    const { stdout } = await execFileAsync('gh', ['search', 'prs', '--state', 'open', ...args, '--json', 'repository,number,createdAt,author', '-L', '100'], {
+    const { stdout } = await execFileAsync('gh', ['search', 'prs', ...(any ? [] : ['--state', 'open']), ...flags, '--json', 'repository,number,createdAt,author,isDraft', '-L', '100', ...(terms.length ? ['--', ...terms] : [])], {
       timeout: 45_000,
       maxBuffer: 32 * 1024 * 1024,
       env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
@@ -223,26 +234,56 @@ async function search(key: string, args: string[]): Promise<Hit[]> {
 
 const isBot = (h: Hit) => Boolean(h.author?.is_bot) || /\[bot\]$/.test(h.author?.login ?? '') || /^dependabot/.test(h.author?.login ?? '')
 const keyOf = (h: Hit) => `${h.repository.nameWithOwner}#${h.number}`
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+export interface WorkSearch {
+  /** Open non-draft PRs of colleagues that wait for Ricardo's review. */
+  reviews: string[]
+  /** Open draft PRs of colleagues: not ready, shown quietly. */
+  drafts: string[]
+  /** His own open PRs. */
+  mine: string[]
+}
 
 /**
- * What GitHub says waits for Ricardo, as PR keys: (reviews) open non-draft PRs of colleagues in paqtdesign and open PRs where his
- * review is requested, without bots and without PRs older than three months; (mine) his own open PRs in his organisations.
- * The searches are kept for three minutes.
+ * What GitHub says, as PR keys, without bots:
+ * - reviews: open non-draft PRs of colleagues in paqtdesign, open PRs where his review is requested (not older than three months),
+ *   and open non-draft PRs of colleagues in the paqtcom repos he was involved in during the last three months (he opened,
+ *   reviewed or commented on a PR there);
+ * - drafts: open draft PRs of colleagues in those same places;
+ * - mine: his own open PRs in his organisations.
+ * Searches are kept for three minutes.
  */
-export async function searchWork(viewer: string | null, now = Date.now()): Promise<{ reviews: string[], mine: string[] }> {
+export async function searchWork(viewer: string | null, now = Date.now(), run: SearchRunner = ghSearch): Promise<WorkSearch> {
   const me = viewer?.toLowerCase() ?? null
-  const [colleagues, requested, ...own] = await Promise.all([
-    search('colleagues', ['--owner', 'paqtdesign', '--draft=false']),
-    search('requested', ['--review-requested', '@me']),
-    ...(me ? OWN_OWNERS.map(owner => search(`own:${owner}`, ['--owner', owner, '--author', me])) : []),
+  const notMe = me ? [`-author:${me}`] : []
+  const since = `>=${day(now - INVOLVED_MAX_AGE_MS)}`
+  const [colleagues, drafts, requested, opened, reviewed, commented, ...own] = await Promise.all([
+    run({ key: 'colleagues', flags: ['--owner', 'paqtdesign', '--draft=false'], terms: notMe }),
+    run({ key: 'colleague-drafts', flags: ['--owner', 'paqtdesign', '--draft=true'], terms: notMe }),
+    run({ key: 'requested', flags: ['--review-requested', '@me'] }),
+    me ? run({ key: 'opened', flags: ['--owner', INVOLVED_OWNER, '--author', me, '--updated', since], any: true }) : Promise.resolve([] as Hit[]),
+    me ? run({ key: 'reviewed', flags: ['--owner', INVOLVED_OWNER, '--reviewed-by', '@me', '--updated', since], any: true }) : Promise.resolve([] as Hit[]),
+    me ? run({ key: 'commented', flags: ['--owner', INVOLVED_OWNER, '--commenter', '@me', '--updated', since], any: true }) : Promise.resolve([] as Hit[]),
+    ...(me ? OWN_OWNERS.map(owner => run({ key: `own:${owner}`, flags: ['--owner', owner, '--author', me] })) : []),
   ])
-  const reviews = new Set<string>()
-  for (const h of colleagues) if (!isBot(h) && h.author?.login.toLowerCase() !== me) reviews.add(keyOf(h))
-  for (const h of requested) if (!isBot(h) && now - Date.parse(h.createdAt) < REVIEW_MAX_AGE_MS) reviews.add(keyOf(h))
+  const colleague = (h: Hit) => !isBot(h) && h.author?.login.toLowerCase() !== me
+
+  // The repos of the involved organisation Ricardo took part in lately, found from what he did, not from a list.
+  const involvedRepos = [...new Set([...opened, ...reviewed, ...commented].map(h => h.repository.nameWithOwner))].sort()
+  const inInvolved = involvedRepos.length
+    ? await run({ key: `involved-repos:${involvedRepos.join(',')}`, flags: involvedRepos.flatMap(repo => ['--repo', repo]), terms: notMe })
+    : []
+
+  const reviewSet = new Set<string>()
+  const draftSet = new Set<string>()
+  for (const h of [...colleagues, ...inInvolved]) if (colleague(h) && !h.isDraft) reviewSet.add(keyOf(h))
+  for (const h of requested) if (!isBot(h) && now - Date.parse(h.createdAt) < REVIEW_MAX_AGE_MS && !h.isDraft) reviewSet.add(keyOf(h))
+  for (const h of [...drafts, ...inInvolved]) if (colleague(h) && h.isDraft) draftSet.add(keyOf(h))
   const mine = new Set<string>()
   for (const h of own.flat()) mine.add(keyOf(h))
-  for (const key of reviews) mine.delete(key)
-  return { reviews: [...reviews], mine: [...mine] }
+  for (const key of [...reviewSet, ...draftSet]) mine.delete(key)
+  return { reviews: [...reviewSet], drafts: [...draftSet], mine: [...mine] }
 }
 
 let viewerCache: { at: number, login: string | null } | undefined

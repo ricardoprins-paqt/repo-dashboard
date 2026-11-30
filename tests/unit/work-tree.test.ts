@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox'
 import type { WorkPrInfo } from '../../shared/types/work-tree'
 import { buildWorkTree, cardOf, prKey, taskPrKeys } from '../../server/lib/work-tree'
-import { parseGraphql, toInfo } from '../../server/lib/work-tree-prs'
+import { parseGraphql, searchWork, toInfo } from '../../server/lib/work-tree-prs'
+import type { Hit, SearchRequest } from '../../server/lib/work-tree-prs'
 
 let n = 0
 function item(partial: Partial<InboxItem> & Pick<InboxItem, 'kind'>): InboxItem {
@@ -346,5 +347,72 @@ describe('GitHub as a second source', () => {
       github: { reviews: ['acme/app#1'], mine: ['acme/app#2'] },
     })
     expect(ids(nodes).filter(i => ['card:3', 'reviews', 'mine', 'card:none'].includes(i))).toEqual(['card:3', 'reviews', 'mine', 'card:none'])
+  })
+})
+
+describe('colleague drafts', () => {
+  it('sit muted in one group of the reviews view, without the "waits for you" mark, and are not counted as waiting', () => {
+    const drafts = Array.from({ length: 3 }, (_, i) => pr(40 + i, { isDraft: true, author: 'jenny' }))
+    const { nodes, edges } = buildWorkTree({ tasks: [], cards: [], prs: prs(...drafts, pr(50, { author: 'jenny' })), github: { reviews: ['acme/app#50'], drafts: drafts.map(d => d.key), mine: [] } })
+    expect(nodes.find(x => x.id === 'reviews:drafts')).toMatchObject({ title: 'Colleague drafts (not ready)', muted: true, prs: 3, waiting: 0 })
+    expect(hasEdge(edges, 'reviews', 'reviews:drafts')).toBe(true)
+    for (const d of drafts) {
+      expect(hasEdge(edges, 'reviews:drafts', `pr:${d.key}`)).toBe(true)
+      expect(nodes.find(x => x.id === `pr:${d.key}`)).toMatchObject({ waitsForYou: false, muted: true, external: true })
+    }
+    expect(nodes.find(x => x.id === 'reviews')).toMatchObject({ prs: 4, waiting: 1 })
+  })
+
+  it('makes the reviews view out of drafts alone, and leaves out merged ones', () => {
+    const { nodes } = buildWorkTree({ tasks: [], cards: [], prs: prs(pr(1, { isDraft: true }), pr(2, { isDraft: true, state: 'CLOSED' })), github: { reviews: [], drafts: ['acme/app#1', 'acme/app#2'], mine: [] } })
+    expect(ids(nodes)).toContain('reviews')
+    expect(ids(nodes)).toContain('pr:acme/app#1')
+    expect(ids(nodes)).not.toContain('pr:acme/app#2')
+  })
+})
+
+describe('what the GitHub searches become', () => {
+  const NOW = Date.parse('2026-11-30T12:00:00Z')
+  const hit = (repo: string, number: number, login: string, extra: Partial<Hit> = {}): Hit => ({ repository: { nameWithOwner: repo }, number, createdAt: '2026-11-20T00:00:00Z', isDraft: false, author: { login }, ...extra })
+  const searches: SearchRequest[] = []
+  const run = (answers: Record<string, Hit[]>) => async (request: SearchRequest) => {
+    searches.push(request)
+    return answers[request.key] ?? []
+  }
+
+  it('sorts colleagues into reviews and drafts, leaves out bots and old review requests, and finds the paqtcom repos he took part in', async () => {
+    searches.length = 0
+    const result = await searchWork('ricardo', NOW, run({
+      'colleagues': [hit('paqtdesign/paqt-ds', 1, 'jenny'), hit('paqtdesign/paqt-ds', 2, 'dependabot[bot]', { author: { login: 'dependabot[bot]', is_bot: true } })],
+      'colleague-drafts': [hit('paqtdesign/paqt-ds', 3, 'jenny', { isDraft: true })],
+      'requested': [hit('paqtcom/sybapp', 4, 'jospape'), hit('paqtcom/sybapp', 5, 'jospape', { createdAt: '2026-05-01T00:00:00Z' }), hit('paqtcom/sybapp', 6, 'dependabot[bot]')],
+      'opened': [hit('paqtcom/temp-maintenance-crew', 7, 'ricardo', { createdAt: '2026-10-01T00:00:00Z' })],
+      'commented': [hit('paqtcom/architecture', 8, 'jorick')],
+      'reviewed': [hit('paqtcom/architecture', 8, 'jorick')],
+      'involved-repos:paqtcom/architecture,paqtcom/temp-maintenance-crew': [
+        hit('paqtcom/temp-maintenance-crew', 19, 'arlon'),
+        hit('paqtcom/temp-maintenance-crew', 20, 'arlon', { isDraft: true }),
+        hit('paqtcom/architecture', 2, 'jorick'),
+        hit('paqtcom/architecture', 9, 'renovate[bot]', { author: { login: 'renovate[bot]', is_bot: true } }),
+      ],
+      'own:paqtdesign': [hit('paqtdesign/paqt-ds', 30, 'ricardo', { isDraft: true })],
+    }))
+    expect(result.reviews.sort()).toEqual(['paqtcom/architecture#2', 'paqtcom/sybapp#4', 'paqtcom/temp-maintenance-crew#19', 'paqtdesign/paqt-ds#1'])
+    expect(result.drafts.sort()).toEqual(['paqtcom/temp-maintenance-crew#20', 'paqtdesign/paqt-ds#3'])
+    expect(result.mine).toEqual(['paqtdesign/paqt-ds#30'])
+    // The involved repos come from what he did in the last three months, found with --author, --reviewed-by and --commenter.
+    expect(searches.find(r => r.key === 'opened')?.flags).toEqual(['--owner', 'paqtcom', '--author', 'ricardo', '--updated', '>=2026-09-01'])
+    expect(searches.find(r => r.key === 'reviewed')?.flags).toContain('--reviewed-by')
+    expect(searches.find(r => r.key === 'commented')?.flags).toContain('--commenter')
+    const repos = searches.find(r => r.key.startsWith('involved-repos:'))!
+    expect(repos.flags).toEqual(['--repo', 'paqtcom/architecture', '--repo', 'paqtcom/temp-maintenance-crew'])
+    expect(repos.terms).toEqual(['-author:ricardo'])
+  })
+
+  it('does not look at repos when he was not involved anywhere, and never lists his own PR as a colleague\'s', async () => {
+    searches.length = 0
+    const result = await searchWork('ricardo', NOW, run({ colleagues: [hit('paqtdesign/paqt-ds', 1, 'Ricardo')] }))
+    expect(searches.some(r => r.key.startsWith('involved-repos:'))).toBe(false)
+    expect(result.reviews).toEqual([])
   })
 })

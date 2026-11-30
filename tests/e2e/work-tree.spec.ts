@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { workTreeFixture } from '../fixtures/work-tree'
+
+/** Opens the menu of the header (the actions and settings of the page) and picks an entry. */
+async function openMenu(page: Page, name: RegExp) {
+  await page.getByRole('button', { name: 'Actions and settings' }).click()
+  await page.getByRole('menuitem', { name }).click()
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/work-tree**', route => route.fulfill({ json: workTreeFixture }))
@@ -12,7 +19,7 @@ test('shows the tree: what waits for Ricardo stands out, stacked PRs and blocked
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
 
-  await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes in this view')
   await expect(page.getByTestId('work-tree-summary')).toContainText('2 wait for you')
   await expect(page.getByTestId('work-node-card:1')).toContainText('Focused')
   await expect(page.getByTestId('work-node-card:1')).toContainText('1 task · 2 wait for you')
@@ -59,7 +66,7 @@ test('keeps the zoom and position when the data changes', async ({ page }) => {
     },
   }))
   await page.getByRole('button', { name: 'Refresh' }).click()
-  await expect(page.getByTestId('work-tree-summary')).toContainText('7 nodes')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('7 nodes in this view')
   await page.waitForTimeout(500)
   expect(await pane.getAttribute('style')).toBe(before)
 })
@@ -84,21 +91,21 @@ test('has a view per card, remembers the choice and shows only that card\'s tree
   }))
   await page.goto('/work-tree')
   const views = page.getByTestId('work-tree-views')
-  const buttons = views.locator('pds-button')
-  await expect(buttons).toHaveCount(4)
+  const buttons = views.locator('button')
+  await expect(buttons).toHaveCount(3)
   await expect(buttons.nth(0)).toContainText('Ship the widgets')
   await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes in this view')
 
   await buttons.filter({ hasText: 'Another card' }).click()
-  await expect(page.getByTestId('work-tree-summary')).toContainText('2 nodes')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('2 nodes in this view')
   await expect(page.getByTestId('work-node-task:2')).toBeVisible()
   await expect(page.getByTestId('work-node-task:1')).toHaveCount(0)
 
   await page.reload()
   await expect(buttons.filter({ hasText: 'Another card' })).toHaveAttribute('aria-pressed', 'true')
   await buttons.filter({ hasText: 'All' }).click()
-  await expect(page.getByTestId('work-tree-summary')).toContainText('8 nodes')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('8 nodes in this view')
 })
 
 test('every node links to what it refers to', async ({ page }) => {
@@ -177,7 +184,7 @@ test('says in the card views where the PRs of colleagues are, and shows the coun
     },
   }))
   await page.goto('/work-tree')
-  const buttons = page.getByTestId('work-tree-views').locator('pds-button')
+  const buttons = page.getByTestId('work-tree-views').locator('button')
   await expect(buttons.filter({ hasText: 'Reviews for you' })).toContainText('2 to review')
   await expect(page.getByTestId('work-tree-reviews-hint')).toContainText('2 PRs of colleagues wait for your review')
   await page.getByTestId('work-tree-reviews-hint').getByRole('button').click()
@@ -212,9 +219,7 @@ test('"Not for me" hides a PR on the server, and the Hidden view shows it again 
   await expect(page.getByTestId('work-node-pr:acme/app#1')).toHaveCount(0)
   expect(posts[0]).toMatchObject({ url: '/api/work-tree/hide', body: { id: 'pr:acme/app#1', stamp: 'OPEN|false|false|', kind: 'pr', title: 'Base widgets' } })
 
-  const buttons = page.getByTestId('work-tree-views').locator('pds-button')
-  await expect(buttons.filter({ hasText: 'Hidden' })).toContainText('(1)')
-  await buttons.filter({ hasText: 'Hidden' }).click()
+  await openMenu(page, /Hidden \(1\)/)
   const list = page.getByTestId('work-tree-hidden')
   await expect(list).toContainText('Base widgets')
   await list.getByRole('button', { name: 'Show again' }).click()
@@ -232,7 +237,7 @@ test('the followed repos can be listed, added to and removed from', async ({ pag
     return route.fulfill({ json: workTreeFixture })
   })
   await page.goto('/work-tree')
-  await page.getByTestId('work-tree-settings-button').click()
+  await openMenu(page, /Followed repos \(2\)/)
   const panel = page.getByTestId('work-tree-settings')
   await expect(panel).toContainText('paqtcom/temp-maintenance-crew')
   await expect(panel).toContainText('paqtcom/architecture')
@@ -241,4 +246,22 @@ test('the followed repos can be listed, added to and removed from', async ({ pag
   await panel.getByLabel('Add a repo').fill('paqtcom/fscapp')
   await panel.locator('pds-button', { hasText: 'Add' }).click()
   await expect.poll(() => posts.at(-1)).toEqual({ followedRepos: ['paqtcom/temp-maintenance-crew', 'paqtcom/architecture', 'paqtcom/fscapp'] })
+})
+
+test('fills the window: no page scroll, a toolbar of one line, the canvas takes the rest', async ({ page }) => {
+  await page.goto('/work-tree')
+  await expect(page.locator('.vue-flow__node').first()).toBeVisible()
+  const layout = await page.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    scrollH: document.documentElement.scrollHeight,
+    innerW: window.innerWidth,
+    innerH: window.innerHeight,
+    toolbar: document.querySelector('[data-testid="work-tree-toolbar"]')!.getBoundingClientRect().height,
+    canvas: document.querySelector('[data-testid="work-tree"]')!.getBoundingClientRect(),
+  }))
+  expect(layout.scrollW).toBeLessThanOrEqual(layout.innerW)
+  expect(layout.scrollH).toBeLessThanOrEqual(layout.innerH)
+  expect(layout.toolbar).toBeLessThan(60)
+  expect(layout.canvas.bottom).toBeLessThanOrEqual(layout.innerH + 1)
+  expect(layout.canvas.height).toBeGreaterThan(layout.innerH * 0.4)
 })

@@ -1,7 +1,7 @@
 import type { WorkNode, WorkTreeResponse } from '../../shared/types/work-tree'
 
 const node = (partial: Partial<WorkNode> & Pick<WorkNode, 'id' | 'kind' | 'title'>): WorkNode => ({
-  board: null, draft: null, review: null, subtitle: null, session: null, since: '2026-11-29T08:00:00Z', waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...partial,
+  board: null, attach: null, draft: null, review: null, subtitle: null, session: null, since: '2026-11-29T08:00:00Z', waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...partial,
 })
 
 /**

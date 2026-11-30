@@ -74,6 +74,11 @@ export interface WorkTreeInput {
  * The order the work goes in, by what a PR is about: CI repair, then backend, then frontend, then evidence. Null when the title
  * and branch say nothing; such PRs sit beside the others.
  */
+/** An open item as a row on the node it is about; the page can answer it there. */
+export function itemRow(item: InboxItem): WorkNodeItem {
+  return { id: item.id, kind: item.kind, title: item.title, critical: item.severity === 'critical', body: item.body.slice(0, 1500), options: item.options, route: `/inbox#I-${item.id}` }
+}
+
 export function workRank(info: Pick<WorkPrInfo, 'title' | 'head'> | undefined): number | null {
   const text = `${info?.title ?? ''} ${info?.head ?? ''}`.toLowerCase()
   if (/\b(ci|pipeline|workflows?|lint|ci-repair)\b/.test(text)) return 0
@@ -85,7 +90,7 @@ export function workRank(info: Pick<WorkPrInfo, 'title' | 'head'> | undefined): 
 
 const isGroup = (n: WorkNode) => n.kind === 'card' || n.kind === 'repo'
 const itemKind = (item: InboxItem): WorkNodeItem['kind'] => item.kind
-const toRow = (item: InboxItem): WorkNodeItem => ({ id: item.id, kind: itemKind(item), title: item.title, critical: item.severity === 'critical', route: `/inbox#I-${item.id}` })
+const toRow = itemRow
 
 /**
  * The graph, project first: the cards in Ricardo's order (and "Reviews for you", "Your other open PRs", "Not on a card"), under a
@@ -110,7 +115,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     return nodes.get(n.id)!
   }
   const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-    board: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
+    board: null, attach: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
   })
 
   // Which tasks are in the picture.

@@ -3,8 +3,8 @@ import type { CardsResponse } from '#shared/types/focus'
 import type { WorkBoard, WorkHidden, WorkNode, WorkEdge, WorkPrInfo, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
 import { fetchViewer } from '../lib/github'
 import { buildWorkTree, cardOf, prKey, taskPrKeys } from '../lib/work-tree'
-import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, MINE_BOARD, OTHERS_BOARD, PDS_ORG } from '../lib/work-boards'
-import { DECISIONS_BOARD, GROUP_BOARDS } from '../lib/work-groups'
+import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, MINE_BOARD, OTHERS_BOARD, PDS_ORG } from '../lib/work-boards'
+import { DECISIONS_BOARD, GROUP_BOARDS, UNTIED_BOARD } from '../lib/work-groups'
 import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } from '../lib/work-tree-prs'
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
@@ -68,7 +68,10 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
       boardsBuilt.push({ def, ...buildGroupBoard(def, { ...boardInput, groups: settings.groups, repoHits, cardPrs, items }, def.id === 'maintenance') })
     }
     boardsBuilt.push({ def: DECISIONS_BOARD, ...buildDecisionsBoard(DECISIONS_BOARD, tasks, settings.groups, prs), hiddenIds: [] })
-    const boards: WorkBoard[] = boardsBuilt.map(({ def, nodes }) => ({ id: def.id, title: def.title, hint: def.hint, prs: nodes.filter(n => n.kind === 'pr' || n.kind === 'item').length, waiting: nodes.filter(n => (n.kind === 'pr' || n.kind === 'item') && n.waitsForYou).length }))
+    const tied = new Set(boardsBuilt.flatMap(b => b.nodes.filter(n => n.kind === 'pr').map(n => n.id.slice(3, n.id.lastIndexOf('@')))))
+    const candidates = [...github.mine, ...github.reviews, ...github.requested, ...github.drafts]
+    boardsBuilt.push({ def: UNTIED_BOARD, ...buildUntiedBoard(UNTIED_BOARD, tasks, settings.groups, prs, tied, candidates), hiddenIds: [] })
+    const boards: WorkBoard[] = boardsBuilt.filter(b => b.def.id !== UNTIED_BOARD.id || b.nodes.length > 0).map(({ def, nodes }) => ({ id: def.id, title: def.title, hint: def.hint, prs: nodes.filter(n => n.kind === 'pr' || n.kind === 'item').length, waiting: nodes.filter(n => (n.kind === 'pr' || n.kind === 'item') && n.waitsForYou).length }))
     const boardsHidden = boardsBuilt.flatMap(b => b.hiddenIds)
     const boardNodes: WorkNode[] = boardsBuilt.flatMap(b => b.nodes)
     const boardEdges: WorkEdge[] = boardsBuilt.flatMap(b => b.edges)

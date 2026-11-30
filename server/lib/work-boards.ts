@@ -1,6 +1,6 @@
 import type { WorkEdge, WorkEdgeKind, WorkNode, WorkPrInfo, WorkGroupDef, WorkLink } from '../../shared/types/work-tree.ts'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
-import { isBaseBranch, prKey, taskPrKeys, workRank } from './work-tree.ts'
+import { isBaseBranch, itemRow, prKey, taskPrKeys, workRank } from './work-tree.ts'
 
 /** The PR boards Ricardo asked for: a graph of PRs that answers one question. */
 export interface BoardDef {
@@ -56,7 +56,7 @@ export interface BoardInput {
 const shortRepo = (repo: string) => repo.split('/')[1] ?? repo
 
 const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-  board: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
+  board: null, attach: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
 })
 
 /**
@@ -227,7 +227,7 @@ function leadNode(def: BoardDef, group: WorkGroupDef, items: Map<number, InboxIt
     hideStamp: 'group',
     waitsForYou: rows.length > 0,
     critical: rows.some(i => i.severity === 'critical'),
-    items: rows.map(i => ({ id: i.id, kind: i.kind, title: i.title, critical: i.severity === 'critical', route: `/inbox#I-${i.id}` })),
+    items: rows.map(itemRow),
     links: [
       ...(group.docs ?? []).map((d): WorkLink => ({ label: d.label, url: d.url, route: null })),
       ...(group.repos ?? []).map((r): WorkLink => ({ label: r.split('/')[1] ?? r, url: `https://github.com/${r}/pulls`, route: null })),
@@ -292,6 +292,7 @@ export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: W
       since: item.created,
       waitsForYou: true,
       critical: item.severity === 'critical',
+      items: [itemRow(item)],
       route: `/inbox#I-${item.id}`,
       links: [
         { label: `I-${item.id}`, url: null, route: `/inbox#I-${item.id}` },
@@ -308,4 +309,77 @@ export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: W
     n.waiting = mine.length
   }
   return { nodes: [...nodes.values()].sort((a, b) => Number(a.kind === 'item') - Number(b.kind === 'item')), edges }
+}
+
+/**
+ * What no board shows: open items that wait for Ricardo and are listed by no topic, name no PR on a board and belong to a task without
+ * a PR on a board; and open PRs (his, his review requests, colleagues' in followed repos) that are on no board. Each carries what
+ * "attach to a topic" needs (`attach`), so nothing disappears without a place.
+ */
+export function buildUntiedBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>, tiedPrs: ReadonlySet<string>, candidatePrs: string[]): { nodes: WorkNode[], edges: WorkEdge[] } {
+  const nodes: WorkNode[] = []
+  const edges: WorkEdge[] = []
+  const listed = new Set(groups.flatMap(g => g.items ?? []))
+  const lead = (id: string, title: string, hint: string) => {
+    const n = base({ id: `group:${def.id}:${id}`, board: def.id, kind: 'group', title, subtitle: hint, status: 'topic', hideStamp: 'group' })
+    nodes.push(n)
+    return n
+  }
+  const itemsLead = lead('items', 'Items without a topic', 'They name no PR on a board and no topic lists them')
+  const prsLead = lead('prs', 'PRs on no board', 'Open PRs no board or topic claims')
+  const rows = tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(task => (task.items ?? [])
+    .filter(i => i.status === 'open' && i.kind !== 'fyi' && i.needs_you && !listed.has(i.id))
+    .filter((i) => {
+      const named = (i.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url))
+      return ![...named, ...taskPrKeys(task)].some(k => k !== null && tiedPrs.has(k))
+    })
+    .map(item => ({ task, item })))
+    .sort((a, b) => a.item.created.localeCompare(b.item.created))
+  for (const { task, item } of rows) {
+    const id = `item:${item.id}@${def.id}`
+    nodes.push(base({
+      id,
+      board: def.id,
+      kind: 'item',
+      title: item.title,
+      subtitle: `${item.kind[0]!.toUpperCase()}${item.kind.slice(1)} I-${item.id}${task.session ? ` · session ${task.session}` : ''}`,
+      since: item.created,
+      waitsForYou: true,
+      critical: item.severity === 'critical',
+      attach: `I-${item.id}`,
+      items: [itemRow(item)],
+      route: `/inbox#I-${item.id}`,
+      links: [{ label: `I-${item.id}`, url: null, route: `/inbox#I-${item.id}` }, { label: `T-${task.id}`, url: null, route: `/inbox#task-${task.id}` }],
+    }))
+    edges.push({ id: `${itemsLead.id}->${id}`, source: itemsLead.id, target: id, kind: 'structure' })
+  }
+  for (const key of new Set(candidatePrs)) {
+    const info = prs.get(key)
+    if (!info || info.state !== 'OPEN' || tiedPrs.has(key)) continue
+    const id = `pr:${key}@${def.id}`
+    nodes.push(base({
+      id,
+      board: def.id,
+      kind: 'pr',
+      title: info.title,
+      subtitle: `${shortRepo(info.repo)} #${info.number}${info.author ? ` · ${info.author}` : ''}`,
+      since: info.createdAt,
+      draft: info.isDraft,
+      review: info.reviewDecision,
+      muted: info.isDraft,
+      waitsForYou: info.reviewRequested,
+      attach: key,
+      url: info.url,
+      links: [{ label: `${shortRepo(info.repo)} #${info.number}`, url: info.url, route: null }],
+    }))
+    edges.push({ id: `${prsLead.id}->${id}`, source: prsLead.id, target: id, kind: 'structure' })
+  }
+  for (const n of [itemsLead, prsLead]) {
+    const kids = edges.filter(e => e.source === n.id).map(e => nodes.find(x => x.id === e.target)!)
+    n.prs = kids.length
+    n.waiting = kids.filter(k => k.waitsForYou).length
+  }
+  // A lead without anything under it is not shown.
+  const keep = new Set(edges.map(e => e.source))
+  return { nodes: nodes.filter(n => n.kind !== 'group' || keep.has(n.id)), edges }
 }

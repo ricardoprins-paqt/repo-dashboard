@@ -15,6 +15,9 @@ export const GROUP_BOARDS: BoardDef[] = [
 /** The board of open decisions: built from the inbox, grouped per topic or repo. */
 export const DECISIONS_BOARD: BoardDef = { id: 'decisions', title: 'Decisions for you', hint: 'Your open decisions and questions, oldest first, with what they block' }
 
+/** The list of open items and PRs that belong to no board or topic yet, with a way to attach each. */
+export const UNTIED_BOARD: BoardDef = { id: 'untied', title: 'Not tied to any work', hint: 'Open items and PRs that no board or topic claims yet' }
+
 const BACKLOG = 'https://github.com/ricardoprins-paqt/pds-backlog/blob/main'
 const doc = (label: string, path: string) => ({ label, url: `${BACKLOG}/${path}` })
 

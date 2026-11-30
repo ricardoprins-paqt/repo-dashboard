@@ -11,6 +11,9 @@ export interface WorkNodeItem {
   kind: 'decision' | 'question' | 'review' | 'conflict' | 'fyi'
   title: string
   critical: boolean
+  /** What the session wrote about it, and the answers it offers; shown when the row is opened. */
+  body: string
+  options: string[]
   /** Opens the item on the inbox. */
   route: string
 }
@@ -48,6 +51,8 @@ export interface WorkNode {
   /** Ricardo has to act: an open decision, question or review, or a PR that wants his review. */
   waitsForYou: boolean
   critical: boolean
+  /** What "Attach to a topic" attaches: an item ("I-123") or a PR ("org/repo#12"); null when the node is already tied. */
+  attach: string | null
   /** A PR: a draft (not ready) or ready for review; null for other nodes. Drafts look clearly different. */
   draft: boolean | null
   /** A PR: GitHub's review decision (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED) or null. */

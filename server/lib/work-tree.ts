@@ -69,7 +69,9 @@ export interface WorkTreeInput {
    * Open PRs from GitHub that no task has to mention: what waits for Ricardo's review (colleagues', or asked of him) and his own
    * open PRs. Each key is in `prs`.
    */
-  github?: { reviews: string[], drafts?: string[], mine: string[] }
+  github?: { reviews: string[], requested?: string[], drafts?: string[], mine: string[] }
+  /** What "Not for me" hid, by node id, with the hideStamp it had then: still hidden while the node has the same stamp. */
+  hidden?: ReadonlyMap<string, string>
 }
 
 const kindOfItem = (item: InboxItem): WorkNodeKind => (item.kind === 'fyi' ? 'question' : item.kind)
@@ -80,7 +82,7 @@ const asksQuestion = (item: InboxItem) => item.kind === 'decision' || item.kind 
  * parent: a stacked PR under the PR it is stacked on, a task under the decision or question it waits for, the PRs of a review
  * under the review, and the two PRs of a conflict under it. Merged and closed PRs, done tasks and answered items are gone.
  */
-export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges: WorkEdge[], hiddenWaiting: number } {
+export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges: WorkEdge[], hiddenWaiting: number, hiddenIds: string[] } {
   const scope = input.scope ?? 'active'
   const nodes = new Map<string, WorkNode>()
   const edges = new Map<string, WorkEdge>()
@@ -98,7 +100,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     return nodes.get(n.id)!
   }
   const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, links: [], url: null, route: null, ...n,
+    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
   })
 
   // Which tasks are in the picture.
@@ -151,6 +153,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
       since: info?.createdAt ?? null,
       muted: info?.isDraft ?? false,
       external,
+      hideStamp: `${info?.state ?? '?'}|${info?.isDraft ?? '?'}|${info?.reviewRequested ?? '?'}|${info?.reviewDecision ?? ''}`,
       url: info?.url ?? `https://github.com/${repo}/pull/${number}`,
     }))
     return id
@@ -202,6 +205,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
         waitsForYou: true,
         critical,
         count,
+        hideStamp: list.map(i => `${i.id}:${i.status}:${i.updated}`).join(','),
         route: `/inbox#I-${first.id}`,
         links: [
           ...list.slice(0, 4).map(i => itemLink(i.id)),
@@ -289,7 +293,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
         continue
       }
       const repoId = `${root.id}:${info.repo}`
-      node(base({ id: repoId, kind: 'card', title: info.repo.split('/')[1] ?? info.repo, subtitle: info.repo.split('/')[0] ?? null, status: 'repo', muted: root.status === 'mine' }))
+      node(base({ id: repoId, kind: 'card', title: info.repo.split('/')[1] ?? info.repo, subtitle: info.repo.split('/')[0] ?? null, status: 'repo', muted: root.status === 'mine', hideStamp: 'group' }))
       edge(root.id, repoId, 'structure')
       edge(repoId, id, 'structure')
     }
@@ -299,12 +303,14 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     const drafts = keys.filter(k => input.prs.get(k)?.state === 'OPEN' && !nodes.has(`pr:${k}`))
     if (!drafts.length) return
     node(base({ id: 'reviews', kind: 'card', title: 'Reviews for you', status: 'reviews' }))
-    node(base({ id: 'reviews:drafts', kind: 'card', title: 'Colleague drafts (not ready)', status: 'repo', muted: true }))
+    node(base({ id: 'reviews:drafts', kind: 'card', title: 'Colleague drafts (not ready)', status: 'repo', muted: true, hideStamp: 'group' }))
     edge('reviews', 'reviews:drafts', 'structure')
     for (const key of drafts) edge('reviews:drafts', prNode(key, true), 'structure')
   }
   placeDrafts(input.github?.drafts ?? [])
-  placeGithub(input.github?.reviews ?? [], { id: 'reviews', title: 'Reviews for you', status: 'reviews' })
+  // A review request counts when it is him who is asked, not a team.
+  const explicit = (input.github?.requested ?? []).filter(k => input.prs.get(k)?.reviewRequested)
+  placeGithub([...new Set([...(input.github?.reviews ?? []), ...explicit])], { id: 'reviews', title: 'Reviews for you', status: 'reviews' })
   placeGithub(input.github?.mine ?? [], { id: 'mine', title: 'Your other open PRs', status: 'mine' })
 
   // A PR stacked on another PR hangs under it, also when that PR is not ours.
@@ -335,6 +341,41 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     if (n.kind !== 'pr') continue
     const info = input.prs.get(id.slice(3))
     if (info?.reviewRequested || reviewOfPr.has(id.slice(3))) n.waitsForYou = true
+  }
+
+  // "Not for me": what Ricardo hid stays out while it has the stamp it had then. An item or a PR goes alone (what hung under it
+  // hangs under its parents now); a group of PRs takes the PRs only it leads to.
+  const hiddenIds: string[] = []
+  const gone = new Set<string>()
+  const hiddenNow = [...(input.hidden ?? new Map<string, string>())].filter(([id, stamp]) => {
+    const n = nodes.get(id)
+    return n !== undefined && n.hideStamp !== '' && n.hideStamp === stamp
+  }).map(([id]) => id)
+  for (const id of hiddenNow.filter(i => nodes.get(i)!.kind !== 'card')) {
+    const all = [...edges.values()]
+    for (const parent of all.filter(e => e.target === id)) for (const child of all.filter(e => e.source === id)) edge(parent.source, child.target, child.kind)
+    gone.add(id)
+  }
+  for (const id of hiddenNow.filter(i => nodes.get(i)!.kind === 'card')) {
+    gone.add(id)
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const n of nodes.values()) {
+        if (gone.has(n.id)) continue
+        const incoming = [...edges.values()].filter(e => e.target === n.id)
+        // Only the hidden group led to it.
+        if (incoming.length && incoming.every(e => gone.has(e.source)) && n.kind !== 'card') {
+          gone.add(n.id)
+          grew = true
+        }
+      }
+    }
+  }
+  for (const id of hiddenNow) hiddenIds.push(id)
+  if (gone.size) {
+    for (const id of gone) nodes.delete(id)
+    for (const e of [...edges.values()]) if (gone.has(e.source) || gone.has(e.target)) edges.delete(e.id)
   }
 
   // Every focused card has a place, also when nothing is open under it.
@@ -408,5 +449,5 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
 
   // Drop edges to nodes that are not there.
   const ids = new Set(ordered.map(n => n.id))
-  return { nodes: ordered, edges: [...edges.values()].filter(e => ids.has(e.source) && ids.has(e.target)), hiddenWaiting }
+  return { nodes: ordered, edges: [...edges.values()].filter(e => ids.has(e.source) && ids.has(e.target)), hiddenWaiting, hiddenIds }
 }

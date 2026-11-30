@@ -379,40 +379,104 @@ describe('what the GitHub searches become', () => {
     searches.push(request)
     return answers[request.key] ?? []
   }
+  const FOLLOWED = ['paqtcom/temp-maintenance-crew', 'paqtcom/architecture']
 
-  it('sorts colleagues into reviews and drafts, leaves out bots and old review requests, and finds the paqtcom repos he took part in', async () => {
+  it('sorts colleagues into reviews and drafts, leaves out bots, and takes the followed repos from the list, not from what he did', async () => {
     searches.length = 0
     const result = await searchWork('ricardo', NOW, run({
       'colleagues': [hit('paqtdesign/paqt-ds', 1, 'jenny'), hit('paqtdesign/paqt-ds', 2, 'dependabot[bot]', { author: { login: 'dependabot[bot]', is_bot: true } })],
       'colleague-drafts': [hit('paqtdesign/paqt-ds', 3, 'jenny', { isDraft: true })],
-      'requested': [hit('paqtcom/sybapp', 4, 'jospape'), hit('paqtcom/sybapp', 5, 'jospape', { createdAt: '2026-05-01T00:00:00Z' }), hit('paqtcom/sybapp', 6, 'dependabot[bot]')],
-      'opened': [hit('paqtcom/temp-maintenance-crew', 7, 'ricardo', { createdAt: '2026-10-01T00:00:00Z' })],
-      'commented': [hit('paqtcom/architecture', 8, 'jorick')],
-      'reviewed': [hit('paqtcom/architecture', 8, 'jorick')],
-      'involved-repos:paqtcom/architecture,paqtcom/temp-maintenance-crew': [
+      'followed:paqtcom/architecture,paqtcom/temp-maintenance-crew': [
         hit('paqtcom/temp-maintenance-crew', 19, 'arlon'),
         hit('paqtcom/temp-maintenance-crew', 20, 'arlon', { isDraft: true }),
         hit('paqtcom/architecture', 2, 'jorick'),
         hit('paqtcom/architecture', 9, 'renovate[bot]', { author: { login: 'renovate[bot]', is_bot: true } }),
       ],
       'own:paqtdesign': [hit('paqtdesign/paqt-ds', 30, 'ricardo', { isDraft: true })],
-    }))
-    expect(result.reviews.sort()).toEqual(['paqtcom/architecture#2', 'paqtcom/sybapp#4', 'paqtcom/temp-maintenance-crew#19', 'paqtdesign/paqt-ds#1'])
+    }), FOLLOWED)
+    expect(result.reviews.sort()).toEqual(['paqtcom/architecture#2', 'paqtcom/temp-maintenance-crew#19', 'paqtdesign/paqt-ds#1'])
     expect(result.drafts.sort()).toEqual(['paqtcom/temp-maintenance-crew#20', 'paqtdesign/paqt-ds#3'])
     expect(result.mine).toEqual(['paqtdesign/paqt-ds#30'])
-    // The involved repos come from what he did in the last three months, found with --author, --reviewed-by and --commenter.
-    expect(searches.find(r => r.key === 'opened')?.flags).toEqual(['--owner', 'paqtcom', '--author', 'ricardo', '--updated', '>=2026-09-01'])
-    expect(searches.find(r => r.key === 'reviewed')?.flags).toContain('--reviewed-by')
-    expect(searches.find(r => r.key === 'commented')?.flags).toContain('--commenter')
-    const repos = searches.find(r => r.key.startsWith('involved-repos:'))!
-    expect(repos.flags).toEqual(['--repo', 'paqtcom/architecture', '--repo', 'paqtcom/temp-maintenance-crew'])
-    expect(repos.terms).toEqual(['-author:ricardo'])
+    const followed = searches.find(r => r.key.startsWith('followed:'))!
+    expect(followed.flags).toEqual(['--repo', 'paqtcom/architecture', '--repo', 'paqtcom/temp-maintenance-crew'])
+    expect(followed.terms).toEqual(['-author:ricardo'])
+    // Nothing is asked about what he commented on or reviewed any more.
+    expect(searches.some(r => /commented|reviewed|opened|involves/.test(r.key))).toBe(false)
   })
 
-  it('does not look at repos when he was not involved anywhere, and never lists his own PR as a colleague\'s', async () => {
-    searches.length = 0
-    const result = await searchWork('ricardo', NOW, run({ colleagues: [hit('paqtdesign/paqt-ds', 1, 'Ricardo')] }))
-    expect(searches.some(r => r.key.startsWith('involved-repos:'))).toBe(false)
+  it('lists review requests apart (they are only checked on the PR), leaves out bots, drafts and old ones', async () => {
+    const result = await searchWork('ricardo', NOW, run({
+      requested: [hit('paqtcom/sybapp', 4, 'jospape'), hit('paqtcom/sybapp', 5, 'jospape', { createdAt: '2026-05-01T00:00:00Z' }), hit('paqtcom/sybapp', 6, 'dependabot[bot]'), hit('paqtcom/sybapp', 7, 'jospape', { isDraft: true })],
+    }), FOLLOWED)
+    expect(result.requested).toEqual(['paqtcom/sybapp#4'])
     expect(result.reviews).toEqual([])
+  })
+
+  it('does not search the followed repos when there are none, and never lists his own PR as a colleague\'s', async () => {
+    searches.length = 0
+    const result = await searchWork('ricardo', NOW, run({ colleagues: [hit('paqtdesign/paqt-ds', 1, 'Ricardo')] }), [])
+    expect(searches.some(r => r.key.startsWith('followed:'))).toBe(false)
+    expect(result.reviews).toEqual([])
+  })
+})
+
+describe('what shows of the review requests', () => {
+  const requested = (number: number, byUser: boolean) => pr(number, { author: 'jospape', repo: 'paqtcom/sybapp', key: `paqtcom/sybapp#${number}`, url: `https://github.com/paqtcom/sybapp/pull/${number}`, reviewRequested: byUser })
+
+  it('shows a PR when it is him who is asked to review, and leaves it out when only a team is', () => {
+    const { nodes } = buildWorkTree({ tasks: [], cards: [], prs: prs(requested(1, true), requested(2, false)), github: { reviews: [], requested: ['paqtcom/sybapp#1', 'paqtcom/sybapp#2'], mine: [] } })
+    expect(ids(nodes)).toContain('pr:paqtcom/sybapp#1')
+    expect(ids(nodes)).not.toContain('pr:paqtcom/sybapp#2')
+    expect(nodes.find(x => x.id === 'pr:paqtcom/sybapp#1')?.waitsForYou).toBe(true)
+  })
+})
+
+describe('"Not for me"', () => {
+  const pr1 = pr(1, { author: 'jenny' })
+  const base = { tasks: [], cards: [], prs: prs(pr1), github: { reviews: [pr1.key], mine: [] } }
+  const stampOf = (): string => buildWorkTree(base).nodes.find(x => x.id === 'pr:acme/app#1')!.hideStamp
+
+  it('hides a PR while it is unchanged, and lists it as hidden', () => {
+    const stamp = stampOf()
+    expect(stamp).not.toBe('')
+    const hidden = buildWorkTree({ ...base, hidden: new Map([['pr:acme/app#1', stamp]]) })
+    expect(ids(hidden.nodes)).not.toContain('pr:acme/app#1')
+    expect(hidden.hiddenIds).toEqual(['pr:acme/app#1'])
+    // Its group has no PR left to show.
+    expect(hidden.edges.some(e => e.target === 'pr:acme/app#1')).toBe(false)
+  })
+
+  it('shows it again by itself when it changes: a new review request, a new state', () => {
+    const stamp = stampOf()
+    const asked = buildWorkTree({ ...base, prs: prs({ ...pr1, reviewRequested: true }), hidden: new Map([['pr:acme/app#1', stamp]]) })
+    expect(ids(asked.nodes)).toContain('pr:acme/app#1')
+    expect(asked.hiddenIds).toEqual([])
+    const approved = buildWorkTree({ ...base, prs: prs({ ...pr1, reviewDecision: 'APPROVED' }), hidden: new Map([['pr:acme/app#1', stamp]]) })
+    expect(ids(approved.nodes)).toContain('pr:acme/app#1')
+  })
+
+  it('hides a repo group with the PRs only it leads to, and an item without its task', () => {
+    const second = pr(2, { author: 'jenny', repo: 'acme/other', key: 'acme/other#2', url: 'https://github.com/acme/other/pull/2' })
+    const both = { ...base, prs: prs(pr1, second), github: { reviews: [pr1.key, second.key], mine: [] } }
+    const group = buildWorkTree(both).nodes.find(x => x.id === 'reviews:acme/app')!
+    expect(group.hideStamp).toBe('group')
+    const hidden = buildWorkTree({ ...both, hidden: new Map([[group.id, 'group']]) })
+    expect(ids(hidden.nodes)).not.toContain('reviews:acme/app')
+    expect(ids(hidden.nodes)).not.toContain('pr:acme/app#1')
+    expect(ids(hidden.nodes)).toContain('pr:acme/other#2')
+
+    const decision = item({ kind: 'decision' })
+    const withItem = { tasks: [task(1, { items: [decision] })], cards: [], prs: new Map<string, WorkPrInfo>() }
+    const itemId = `item:${decision.id}`
+    const itemStamp = buildWorkTree(withItem).nodes.find(x => x.id === itemId)!.hideStamp
+    const without = buildWorkTree({ ...withItem, hidden: new Map([[itemId, itemStamp]]) })
+    expect(ids(without.nodes)).not.toContain(itemId)
+    expect(ids(without.nodes)).toContain('task:1')
+    expect(hasEdge(without.edges, 'card:none', 'task:1')).toBe(true)
+  })
+
+  it('cannot hide a card or a task', () => {
+    const { nodes } = buildWorkTree({ tasks: [task(1)], cards: [{ id: 3, title: 'C', status: 'focused', position: 1, updated: '' }], prs: new Map() })
+    expect(nodes.filter(x => x.kind === 'card' || x.kind === 'task').every(x => x.hideStamp === '')).toBe(true)
   })
 })

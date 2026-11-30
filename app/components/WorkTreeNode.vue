@@ -21,6 +21,7 @@ const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 
 
 const NuxtLink = resolveComponent('NuxtLink')
 const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
+const hide = inject<(node: WorkNode) => void>('workTreeHide', () => {})
 const node = computed(() => props.data)
 const kind = computed(() => KIND[node.value.kind])
 /** The title opens the thing the node is about: the PR on GitHub, the item or task or card in the dashboard. */
@@ -120,6 +121,15 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         v-if="node.subtitle || node.since"
         class="work-node__meta"
       >{{ node.subtitle }}<template v-if="node.subtitle && node.since"> · </template><template v-if="node.since">{{ relativeTime(node.since) }}</template></span>
+      <button
+        v-if="node.hideStamp"
+        type="button"
+        class="work-node__hide"
+        :title="`Not for me: hide ${node.title} until it changes`"
+        @click="hide(node)"
+      >
+        Not for me
+      </button>
       <span
         v-if="node.links.length"
         class="work-node__links"
@@ -245,6 +255,21 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   font-size: 0.6875rem;
   cursor: pointer;
 }
+
+.work-node__hide {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pds-color-foreground-muted);
+  font-size: 0.6875rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.work-node__hide:hover { color: var(--pds-color-foreground); }
+.work-node__hide:focus-visible { outline: 2px solid var(--pds-color-brand); outline-offset: 2px; }
 
 .work-node__fold:focus-visible { outline: 2px solid var(--pds-color-brand); outline-offset: 2px; }
 

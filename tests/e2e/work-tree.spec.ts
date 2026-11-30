@@ -65,7 +65,7 @@ test('keeps the zoom and position when the data changes', async ({ page }) => {
 })
 
 test('shows an error when the status service does not answer', async ({ page }) => {
-  await page.route('**/api/work-tree**', route => route.fulfill({ json: { available: false, error: 'The status service does not answer (x)', nodes: [], edges: [], scope: 'active', hiddenWaiting: 0, generatedAt: '2026-11-30T09:00:00Z' } }))
+  await page.route('**/api/work-tree**', route => route.fulfill({ json: { available: false, error: 'The status service does not answer (x)', nodes: [], edges: [], scope: 'active', hiddenWaiting: 0, followedRepos: [], hidden: [], generatedAt: '2026-11-30T09:00:00Z' } }))
   await page.goto('/work-tree')
   await expect(page.getByText('The status service does not answer').first()).toBeVisible()
 })
@@ -85,7 +85,7 @@ test('has a view per card, remembers the choice and shows only that card\'s tree
   await page.goto('/work-tree')
   const views = page.getByTestId('work-tree-views')
   const buttons = views.locator('pds-button')
-  await expect(buttons).toHaveCount(3)
+  await expect(buttons).toHaveCount(4)
   await expect(buttons.nth(0)).toContainText('Ship the widgets')
   await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes')
@@ -183,4 +183,62 @@ test('says in the card views where the PRs of colleagues are, and shows the coun
   await page.getByTestId('work-tree-reviews-hint').getByRole('button').click()
   await expect(page.getByTestId('work-node-pr:acme/app#301')).toBeVisible()
   await expect(page.getByTestId('work-tree-reviews-hint')).toHaveCount(0)
+})
+
+test('"Not for me" hides a PR on the server, and the Hidden view shows it again on request', async ({ page }) => {
+  const posts: Array<{ url: string, body: Record<string, unknown> }> = []
+  let hidden = false
+  await page.route('**/api/work-tree**', async (route) => {
+    const request = route.request()
+    if (request.method() === 'POST') {
+      posts.push({ url: new URL(request.url()).pathname, body: request.postDataJSON() as Record<string, unknown> })
+      hidden = new URL(request.url()).pathname.endsWith('/hide')
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fulfill({
+      json: hidden
+        ? {
+            ...workTreeFixture,
+            nodes: workTreeFixture.nodes.filter(n => n.id !== 'pr:acme/app#1'),
+            edges: workTreeFixture.edges.filter(e => e.source !== 'pr:acme/app#1' && e.target !== 'pr:acme/app#1'),
+            hidden: [{ id: 'pr:acme/app#1', kind: 'pr', title: 'Base widgets', url: 'https://github.com/acme/app/pull/1', route: null, hiddenAt: '2026-11-30T10:00:00Z' }],
+          }
+        : workTreeFixture,
+    })
+  })
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  await page.getByTestId('work-node-pr:acme/app#1').getByRole('button', { name: 'Not for me' }).click()
+  await expect(page.getByTestId('work-node-pr:acme/app#1')).toHaveCount(0)
+  expect(posts[0]).toMatchObject({ url: '/api/work-tree/hide', body: { id: 'pr:acme/app#1', stamp: 'OPEN|false|false|', kind: 'pr', title: 'Base widgets' } })
+
+  const buttons = page.getByTestId('work-tree-views').locator('pds-button')
+  await expect(buttons.filter({ hasText: 'Hidden' })).toContainText('(1)')
+  await buttons.filter({ hasText: 'Hidden' }).click()
+  const list = page.getByTestId('work-tree-hidden')
+  await expect(list).toContainText('Base widgets')
+  await list.getByRole('button', { name: 'Show again' }).click()
+  await expect.poll(() => posts.at(-1)?.url).toBe('/api/work-tree/unhide')
+  expect(posts.at(-1)?.body).toEqual({ id: 'pr:acme/app#1' })
+})
+
+test('the followed repos can be listed, added to and removed from', async ({ page }) => {
+  const posts: Array<Record<string, unknown>> = []
+  await page.route('**/api/work-tree**', async (route) => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON() as Record<string, unknown>)
+      return route.fulfill({ json: { followedRepos: [] } })
+    }
+    return route.fulfill({ json: workTreeFixture })
+  })
+  await page.goto('/work-tree')
+  await page.getByTestId('work-tree-settings-button').click()
+  const panel = page.getByTestId('work-tree-settings')
+  await expect(panel).toContainText('paqtcom/temp-maintenance-crew')
+  await expect(panel).toContainText('paqtcom/architecture')
+  await panel.getByRole('button', { name: 'Stop following paqtcom/architecture' }).click()
+  await expect.poll(() => posts.at(-1)).toEqual({ followedRepos: ['paqtcom/temp-maintenance-crew'] })
+  await panel.getByLabel('Add a repo').fill('paqtcom/fscapp')
+  await panel.locator('pds-button', { hasText: 'Add' }).click()
+  await expect.poll(() => posts.at(-1)).toEqual({ followedRepos: ['paqtcom/temp-maintenance-crew', 'paqtcom/architecture', 'paqtcom/fscapp'] })
 })

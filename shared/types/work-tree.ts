@@ -39,6 +39,8 @@ export interface WorkNode {
   /** Set by the page: how many of its children are folded away (and whether they are unfolded now). */
   folded: number
   unfolded: boolean
+  /** Opaque: changes when the thing changes state (a PR's review request, an item's update); "" = cannot be hidden. */
+  hideStamp: string
   /** Everything the node refers to: the item, the task, the PRs, the card's own links. */
   links: WorkLink[]
   /** Opens in a new tab (a PR). */
@@ -79,6 +81,21 @@ export interface WorkPrInfo {
 
 export type WorkScope = 'active' | 'all'
 
+/** What "Not for me" hid, and still hides: it comes back by itself when the thing changes (its hideStamp). */
+export interface WorkHidden {
+  id: string
+  kind: WorkNodeKind | 'repo'
+  title: string
+  url: string | null
+  route: string | null
+  hiddenAt: string
+}
+
+export interface WorkSettings {
+  /** Repos ("org/repo") whose colleague PRs always show, besides the ones that ask for his review. */
+  followedRepos: string[]
+}
+
 export interface WorkTreeResponse {
   available: boolean
   error?: string
@@ -89,5 +106,7 @@ export interface WorkTreeResponse {
   hiddenWaiting: number
   /** GitHub could not be asked: PRs show without titles and stacking. */
   githubError?: string
+  followedRepos: string[]
+  hidden: WorkHidden[]
   generatedAt: string
 }

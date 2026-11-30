@@ -33,6 +33,7 @@ const cardCounts = computed(() => {
     : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'} · ${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
   return n.waiting ? `${things} · ${n.waiting} wait for you` : `${things} · nothing waits for you`
 })
+const reviewLabel = computed(() => ({ APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review needed' } as Record<string, string>)[node.value.review ?? ''] ?? '')
 const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
 </script>
 
@@ -41,7 +42,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
     class="work-node"
     :class="[
       `work-node--${node.kind}`,
-      { 'work-node--waits': node.waitsForYou, 'work-node--critical': node.critical, 'work-node--muted': node.muted, 'work-node--external': node.external },
+      { 'work-node--waits': node.waitsForYou, 'work-node--critical': node.critical, 'work-node--muted': node.muted, 'work-node--draft': node.draft === true, 'work-node--external': node.external },
     ]"
     :data-testid="`work-node-${node.id}`"
   >
@@ -65,6 +66,22 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
           appearance="outlined"
         >
           {{ statusLabel }}
+        </PDSBadge>
+        <PDSBadge
+          v-if="node.draft !== null"
+          size="sm"
+          :appearance="node.draft ? 'outlined' : 'subtle'"
+          :color="node.draft ? undefined : 'success'"
+        >
+          {{ node.draft ? 'Draft' : 'Ready' }}
+        </PDSBadge>
+        <PDSBadge
+          v-if="reviewLabel"
+          size="sm"
+          appearance="outlined"
+          :color="node.review === 'CHANGES_REQUESTED' ? 'danger' : node.review === 'APPROVED' ? 'success' : undefined"
+        >
+          {{ reviewLabel }}
         </PDSBadge>
         <PDSBadge
           v-if="node.critical"
@@ -365,7 +382,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-node--muted:not(.work-node--waits):not(.work-node--critical) { opacity: 0.75; }
-.work-node--external { border-style: dashed; }
+.work-node--draft { border-style: dashed; background: var(--pds-color-background); }
 
 .work-handle {
   inline-size: 8px;

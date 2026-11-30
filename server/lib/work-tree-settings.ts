@@ -17,9 +17,16 @@ export interface HiddenEntry extends WorkHidden {
   stamp: string
 }
 
+/** A recorded relation between two PRs: `from` relies on `to` (both "org/repo#123"), also across repos. */
+export interface PrRelation {
+  from: string
+  to: string
+}
+
 export interface StoredSettings {
   followedRepos: string[]
   hidden: Record<string, HiddenEntry>
+  relations: PrRelation[]
 }
 
 export function settingsPath(): string {
@@ -42,17 +49,26 @@ export function cleanRepos(value: unknown): string[] {
   return out
 }
 
+const PR_KEY = /^[\w.-]+\/[\w.-]+#\d+$/
+
+/** The recorded relations that are well formed; anything else in the file is ignored. */
+export function cleanRelations(value: unknown): PrRelation[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((r): r is PrRelation => typeof r?.from === 'string' && typeof r?.to === 'string' && PR_KEY.test(r.from) && PR_KEY.test(r.to) && r.from !== r.to)
+}
+
 export function readSettings(file = settingsPath()): StoredSettings {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf-8')) as Partial<StoredSettings>
     return {
       followedRepos: Array.isArray(raw.followedRepos) ? cleanRepos(raw.followedRepos) : [...DEFAULT_FOLLOWED_REPOS],
       hidden: raw.hidden && typeof raw.hidden === 'object' ? raw.hidden : {},
+      relations: cleanRelations(raw.relations),
     }
   }
   catch {
     // No file yet, or one that cannot be read: the defaults, and the next change writes a fresh file.
-    return { followedRepos: [...DEFAULT_FOLLOWED_REPOS], hidden: {} }
+    return { followedRepos: [...DEFAULT_FOLLOWED_REPOS], hidden: {}, relations: [] }
   }
 }
 

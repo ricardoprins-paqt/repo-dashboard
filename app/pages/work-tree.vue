@@ -44,13 +44,13 @@ onBeforeUnmount(() => clearInterval(timer))
 const EDGE_STYLE: Record<WorkEdge['kind'], { stroke: string, width: number, dash?: string }> = {
   structure: { stroke: 'var(--pds-color-border-hover)', width: 1.5 },
   waits: { stroke: 'var(--pds-color-brand)', width: 2.5, dash: '8 5' },
-  stacked: { stroke: 'var(--pds-color-info)', width: 2, dash: '10 5' },
+  stacked: { stroke: 'var(--pds-color-info)', width: 2 },
   conflict: { stroke: 'var(--pds-color-danger)', width: 2, dash: '2 5' },
 }
 const EDGE_TEXT: Record<WorkEdge['kind'], string> = {
   structure: 'belongs to',
-  waits: 'waits for',
-  stacked: 'is stacked on',
+  waits: 'relies on',
+  stacked: 'is branched from',
   conflict: 'conflicts with',
 }
 
@@ -67,8 +67,9 @@ onMounted(() => {
   }
 })
 
-interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean, hiddenCount?: number }
+interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean, board?: boolean, hiddenCount?: number }
 const views = computed<ViewOption[]>(() => [
+  ...(graph.value.boards ?? []).map(b => ({ id: `board:${b.id}`, label: b.title, tasks: b.prs, waiting: b.waiting, muted: false, reviews: false, board: true })),
   ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
   { id: 'all', label: 'All', tasks: new Set(graph.value.nodes.flatMap(n => n.sessions.map(t => t.id))).size, waiting: waiting.value, muted: false, reviews: false },
 ])
@@ -106,7 +107,17 @@ function treeOf(g: WorkTreeResponse, cardId: string): WorkTreeResponse {
   }
   return { ...g, nodes: g.nodes.filter(n => keep.has(n.id)), edges: g.edges.filter(e => keep.has(e.source) && keep.has(e.target)) }
 }
-const shown = computed(() => (view.value === 'all' ? graph.value : view.value === 'hidden' ? { ...graph.value, nodes: [], edges: [] } : treeOf(graph.value, view.value)))
+/** A board: its own nodes and the edges between them. */
+function boardOf(g: WorkTreeResponse, id: string): WorkTreeResponse {
+  const nodes = g.nodes.filter(n => n.board === id)
+  const keep = new Set(nodes.map(n => n.id))
+  return { ...g, nodes, edges: g.edges.filter(e => keep.has(e.source) && keep.has(e.target)) }
+}
+const shown = computed(() => (view.value === 'all'
+  ? graph.value
+  : view.value === 'hidden'
+    ? { ...graph.value, nodes: [], edges: [] }
+    : view.value.startsWith('board:') ? boardOf(graph.value, view.value.slice(6)) : treeOf(graph.value, view.value)))
 
 const nodes = ref<Node<WorkNode | LayoutGroup>[]>([])
 const edges = ref<Edge[]>([])
@@ -249,8 +260,8 @@ const statusDetail = computed(() => {
 
 const LEGEND = [
   { key: 'structure', label: 'belongs to' },
-  { key: 'waits', label: 'waits for a PR in another repo' },
-  { key: 'stacked', label: 'stacked on another PR' },
+  { key: 'waits', label: 'relies on another PR (dashed)' },
+  { key: 'stacked', label: 'branched from another PR' },
   { key: 'conflict', label: 'conflict between PRs' },
 ] as const
 </script>

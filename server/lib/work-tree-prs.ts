@@ -12,6 +12,7 @@ const BATCH = 40
 interface RawPr {
   number: number
   title: string
+  body?: string | null
   url: string
   state: 'OPEN' | 'MERGED' | 'CLOSED'
   isDraft: boolean
@@ -23,7 +24,7 @@ interface RawPr {
   reviewRequests: { nodes: Array<{ requestedReviewer: { __typename?: string, login?: string } | null }> }
 }
 
-const FIELDS = `number title url state isDraft baseRefName headRefName createdAt reviewDecision author { login }
+const FIELDS = `number title body url state isDraft baseRefName headRefName createdAt reviewDecision author { login }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } }`
 
 /** The `data` of a `gh api graphql` answer, also when some aliases failed: gh then exits 1 but stdout still has the rest. */
@@ -76,6 +77,7 @@ export function toInfo(repo: string, raw: RawPr, viewer: string | null): WorkPrI
     reviewDecision: raw.reviewDecision,
     reviewRequested: me !== null && raw.reviewRequests.nodes.some(r => r.requestedReviewer?.__typename === 'User' && r.requestedReviewer.login?.toLowerCase() === me),
     createdAt: raw.createdAt,
+    body: raw.body ?? '',
   }
 }
 

@@ -24,7 +24,7 @@ function task(id: number, partial: Partial<InboxTask> = {}): InboxTask {
 function pr(number: number, partial: Partial<WorkPrInfo> = {}): WorkPrInfo {
   return {
     key: `acme/app#${number}`, repo: 'acme/app', number, url: `https://github.com/acme/app/pull/${number}`, title: `PR ${number}`, state: 'OPEN', isDraft: false,
-    base: 'develop', head: `feature/${number}`, author: 'ricardo', reviewDecision: null, reviewRequested: false, createdAt: '2026-11-28T08:00:00Z', ...partial,
+    base: 'develop', head: `feature/${number}`, author: 'ricardo', reviewDecision: null, reviewRequested: false, createdAt: '2026-11-28T08:00:00Z', body: '', ...partial,
   }
 }
 const url = (number: number) => `https://github.com/acme/app/pull/${number}`

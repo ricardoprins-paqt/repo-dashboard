@@ -1,7 +1,7 @@
 import type { WorkNode, WorkTreeResponse } from '../../shared/types/work-tree'
 
 const node = (partial: Partial<WorkNode> & Pick<WorkNode, 'id' | 'kind' | 'title'>): WorkNode => ({
-  subtitle: null, session: null, since: '2026-11-29T08:00:00Z', waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...partial,
+  board: null, draft: null, review: null, subtitle: null, session: null, since: '2026-11-29T08:00:00Z', waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...partial,
 })
 
 /**
@@ -14,6 +14,7 @@ export const workTreeFixture: WorkTreeResponse = {
   hiddenWaiting: 0,
   followedRepos: ['paqtcom/temp-maintenance-crew', 'paqtcom/architecture'],
   hidden: [],
+  boards: [],
   generatedAt: '2026-11-30T09:00:00Z',
   nodes: [
     node({ id: 'card:1', kind: 'card', title: 'Ship the widgets', status: 'focused', tasks: 1, prs: 3, waiting: 2, links: [{ label: 'On the focus page', url: null, route: '/focus' }, { label: 'Plan', url: 'https://example.com/plan', route: null }] }),

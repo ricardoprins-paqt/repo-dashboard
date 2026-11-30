@@ -35,6 +35,8 @@ export interface WorkLink {
 
 export interface WorkNode {
   id: string
+  /** The board the node belongs to (a PR board), or null in the card views. */
+  board: string | null
   kind: WorkNodeKind
   title: string
   /** A second line: the session, the repo and number of a PR, the number of items of a group. */
@@ -46,6 +48,10 @@ export interface WorkNode {
   /** Ricardo has to act: an open decision, question or review, or a PR that wants his review. */
   waitsForYou: boolean
   critical: boolean
+  /** A PR: a draft (not ready) or ready for review; null for other nodes. Drafts look clearly different. */
+  draft: boolean | null
+  /** A PR: GitHub's review decision (APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED) or null. */
+  review: string | null
   /** Draft PRs, parked cards and tasks and the like look quieter. */
   muted: boolean
   /** A PR of someone else, or one our work is stacked on without being ours. */
@@ -100,6 +106,8 @@ export interface WorkPrInfo {
   /** Ricardo is asked for a review. */
   reviewRequested: boolean
   createdAt: string | null
+  /** The description of the PR, to find the PRs it relies on. */
+  body: string
 }
 
 export type WorkScope = 'active' | 'all'
@@ -119,11 +127,23 @@ export interface WorkSettings {
   followedRepos: string[]
 }
 
+/** A board: a graph of PRs (or of what belongs together) that answers one question. */
+export interface WorkBoard {
+  id: string
+  title: string
+  /** One line on what the board shows. */
+  hint: string
+  /** PRs on it, and how many of them wait for Ricardo. */
+  prs: number
+  waiting: number
+}
+
 export interface WorkTreeResponse {
   available: boolean
   error?: string
   nodes: WorkNode[]
   edges: WorkEdge[]
+  boards: WorkBoard[]
   scope: WorkScope
   /** Parked tasks left out of the "active" scope that still wait for Ricardo (an open decision, question or review). */
   hiddenWaiting: number

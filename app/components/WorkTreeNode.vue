@@ -384,7 +384,13 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-node--muted:not(.work-node--waits):not(.work-node--critical) { opacity: 0.75; }
-.work-node--draft { border-style: dashed; background: var(--pds-color-background); }
+/* A draft is told apart by its dashed border and badge; it keeps the surface and is not see-through. */
+.work-node--draft,
+.work-node--draft.work-node--muted:not(.work-node--waits):not(.work-node--critical) {
+  border-style: dashed;
+  background: var(--pds-color-surface);
+  opacity: 1;
+}
 
 .work-handle {
   inline-size: 8px;

@@ -165,3 +165,22 @@ test('folds a parent with many branches to twelve, until unfolded', async ({ pag
   await card.getByRole('button', { name: 'Show fewer branches' }).click()
   await expect(drawnTasks).toHaveCount(12)
 })
+
+test('says in the card views where the PRs of colleagues are, and shows the count on the Reviews button', async ({ page }) => {
+  const reviews = { ...workTreeFixture.nodes[0]!, id: 'reviews', title: 'Reviews for you', status: 'reviews', tasks: 0, prs: 2, waiting: 2, muted: false }
+  const colleaguePr = (n: number) => ({ ...workTreeFixture.nodes[4]!, id: `pr:acme/app#${300 + n}`, title: `Colleague PR ${n}`, waitsForYou: true, external: true, url: `https://github.com/acme/app/pull/${300 + n}`, links: [] })
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      nodes: [...workTreeFixture.nodes, reviews, colleaguePr(1), colleaguePr(2)],
+      edges: [...workTreeFixture.edges, { id: 'reviews->a', source: 'reviews', target: 'pr:acme/app#301', kind: 'structure' }, { id: 'reviews->b', source: 'reviews', target: 'pr:acme/app#302', kind: 'structure' }],
+    },
+  }))
+  await page.goto('/work-tree')
+  const buttons = page.getByTestId('work-tree-views').locator('pds-button')
+  await expect(buttons.filter({ hasText: 'Reviews for you' })).toContainText('2 to review')
+  await expect(page.getByTestId('work-tree-reviews-hint')).toContainText('2 PRs of colleagues wait for your review')
+  await page.getByTestId('work-tree-reviews-hint').getByRole('button').click()
+  await expect(page.getByTestId('work-node-pr:acme/app#301')).toBeVisible()
+  await expect(page.getByTestId('work-tree-reviews-hint')).toHaveCount(0)
+})

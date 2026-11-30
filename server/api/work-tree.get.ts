@@ -4,6 +4,7 @@ import type { WorkPrInfo, WorkScope, WorkTreeResponse } from '#shared/types/work
 import { fetchViewer } from '../lib/github'
 import { buildWorkTree, taskPrKeys } from '../lib/work-tree'
 import { cachedViewer, fetchPrs, fetchStackParents, searchWork } from '../lib/work-tree-prs'
+import type { WorkSearch } from '../lib/work-tree-prs'
 
 /**
  * `GET /api/work-tree` (`?scope=all` for every open task, default `active`): Ricardo's open work as a graph of cards, tasks, PRs
@@ -21,12 +22,12 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     const keys = [...new Set(tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(taskPrKeys))]
     let githubError: string | undefined
     const prs = new Map<string, WorkPrInfo>()
-    let github: { reviews: string[], mine: string[] } = { reviews: [], mine: [] }
+    let github: WorkSearch = { reviews: [], drafts: [], mine: [] }
     try {
       const viewer = await cachedViewer(fetchViewer)
       // GitHub as a second source: what waits for his review and his own open PRs, besides what the tasks mention.
       github = await searchWork(viewer)
-      const wanted = [...new Set([...keys, ...github.reviews, ...github.mine])]
+      const wanted = [...new Set([...keys, ...github.reviews, ...github.drafts, ...github.mine])]
       const { prs: found, failedRepos } = await fetchPrs(wanted, viewer)
       for (const [k, v] of found) prs.set(k, v)
       for (const parent of await fetchStackParents(prs.values(), viewer)) prs.set(parent.key, parent)

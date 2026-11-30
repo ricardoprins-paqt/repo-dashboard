@@ -29,8 +29,11 @@ const waiting = computed(() => graph.value.nodes.filter(n => n.waitsForYou).leng
 /** What waits for Ricardo in the view that is shown. */
 const waitingShown = computed(() => shown.value.nodes.filter(n => n.waitsForYou).length)
 
+// What depends on the loading state is only drawn once the page is mounted: the server cannot know it.
+const mounted = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  mounted.value = true
   timer = setInterval(() => {
     if (!document.hidden) void refresh()
   }, POLL_MS)
@@ -64,10 +67,10 @@ onMounted(() => {
   }
 })
 
-interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean }
+interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean }
 const views = computed<ViewOption[]>(() => [
-  ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted })),
-  { id: 'all', label: 'All', tasks: graph.value.nodes.filter(n => n.kind === 'task').length, waiting: waiting.value, muted: false },
+  ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
+  { id: 'all', label: 'All', tasks: graph.value.nodes.filter(n => n.kind === 'task').length, waiting: waiting.value, muted: false, reviews: false },
 ])
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
@@ -82,6 +85,9 @@ function choose(id: string) {
     // The choice then only lasts for this visit.
   }
 }
+/** The colleagues' PRs that wait for him live in their own view; the card views say so. */
+const reviewView = computed(() => views.value.find(v => v.reviews))
+const showReviewsHint = computed(() => Boolean(reviewView.value?.waiting) && view.value !== reviewView.value?.id && view.value !== 'all')
 const short = (text: string) => (text.length > 30 ? `${text.slice(0, 29)}…` : text)
 
 /** A card with everything under it. */
@@ -233,25 +239,27 @@ const LEGEND = [
             {{ s.label }}
           </PDSButton>
         </div>
-        <p
-          class="text-sm text-foreground-muted"
-          data-testid="work-tree-summary"
-        >
-          <template v-if="status === 'pending' && !graph.nodes.length">
-            Loading…
-          </template>
-          <template v-else>
-            {{ shown.nodes.length }} nodes · <strong class="text-foreground">{{ waitingShown }} wait for you</strong><template v-if="waitingShown !== waiting">
-              ({{ waiting }} in all)
-            </template><template v-if="graph.hiddenWaiting">
-              (+{{ graph.hiddenWaiting }} parked tasks that wait for you: "All open work")
-            </template> · updated <RelativeTime :at="graph.generatedAt" />
-          </template>
-        </p>
+        <ClientOnly>
+          <p
+            class="text-sm text-foreground-muted"
+            data-testid="work-tree-summary"
+          >
+            <template v-if="status === 'pending' && !graph.nodes.length">
+              Loading…
+            </template>
+            <template v-else>
+              {{ shown.nodes.length }} nodes · <strong class="text-foreground">{{ waitingShown }} wait for you</strong><template v-if="waitingShown !== waiting">
+                ({{ waiting }} in all)
+              </template><template v-if="graph.hiddenWaiting">
+                (+{{ graph.hiddenWaiting }} parked tasks that wait for you: "All open work")
+              </template> · updated <RelativeTime :at="graph.generatedAt" />
+            </template>
+          </p>
+        </ClientOnly>
         <PDSButton
           size="sm"
           appearance="outlined"
-          :disabled="status === 'pending'"
+          :disabled="mounted && status === 'pending'"
           @click="refresh()"
         >
           Refresh
@@ -274,11 +282,28 @@ const LEGEND = [
           :data-testid="`work-view-${v.id}`"
           @click="choose(v.id)"
         >
-          {{ short(v.label) }}<template v-if="v.waiting">
-            · {{ v.waiting }}
+          {{ short(v.label) }}<template v-if="v.reviews && v.waiting">
+            · {{ v.waiting }} to review
+          </template><template v-else-if="v.waiting">
+            · {{ v.waiting }} wait
           </template>
         </PDSButton>
       </div>
+
+      <p
+        v-if="showReviewsHint && reviewView"
+        class="text-sm"
+        data-testid="work-tree-reviews-hint"
+      >
+        {{ reviewView.waiting }} {{ reviewView.waiting === 1 ? 'PR of a colleague waits' : 'PRs of colleagues wait' }} for your review:
+        <button
+          type="button"
+          class="underline"
+          @click="choose(reviewView.id)"
+        >
+          see "{{ reviewView.label }}"
+        </button>
+      </p>
 
       <PDSCallout
         v-if="!graph.available"

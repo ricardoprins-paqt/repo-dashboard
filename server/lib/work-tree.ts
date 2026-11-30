@@ -69,7 +69,7 @@ export interface WorkTreeInput {
    * Open PRs from GitHub that no task has to mention: what waits for Ricardo's review (colleagues', or asked of him) and his own
    * open PRs. Each key is in `prs`.
    */
-  github?: { reviews: string[], mine: string[] }
+  github?: { reviews: string[], drafts?: string[], mine: string[] }
 }
 
 const kindOfItem = (item: InboxItem): WorkNodeKind => (item.kind === 'fyi' ? 'question' : item.kind)
@@ -294,6 +294,16 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
       edge(repoId, id, 'structure')
     }
   }
+  // Colleagues' drafts are not ready: they sit quietly in one group of the reviews view, without the "waits for you" mark.
+  const placeDrafts = (keys: string[]) => {
+    const drafts = keys.filter(k => input.prs.get(k)?.state === 'OPEN' && !nodes.has(`pr:${k}`))
+    if (!drafts.length) return
+    node(base({ id: 'reviews', kind: 'card', title: 'Reviews for you', status: 'reviews' }))
+    node(base({ id: 'reviews:drafts', kind: 'card', title: 'Colleague drafts (not ready)', status: 'repo', muted: true }))
+    edge('reviews', 'reviews:drafts', 'structure')
+    for (const key of drafts) edge('reviews:drafts', prNode(key, true), 'structure')
+  }
+  placeDrafts(input.github?.drafts ?? [])
   placeGithub(input.github?.reviews ?? [], { id: 'reviews', title: 'Reviews for you', status: 'reviews' })
   placeGithub(input.github?.mine ?? [], { id: 'mine', title: 'Your other open PRs', status: 'mine' })
 

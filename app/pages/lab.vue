@@ -122,7 +122,7 @@ const time = (iso: string) => new Date(iso).toLocaleString('en-GB', { weekday: '
 <template>
   <div class="min-h-screen">
     <a
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-black focus:p-3 focus:text-white"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-foreground focus:p-3 focus:text-background"
       href="#main-content"
     >Skip to content</a>
 

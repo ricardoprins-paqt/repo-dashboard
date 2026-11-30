@@ -3,16 +3,17 @@ import type { DropdownMenuItem } from '@paqtdesign/core/components/dropdown-menu
 
 /**
  * The page header for every page: logo, title, page links and one menu for the page's actions. It sticks to the top (with the
- * data sync banner above it), so the menu is always at hand. Pages add their own menu items; dark mode is always there.
+ * data sync banner above it), so the menu is always at hand. Pages add their own menu items (the menu is left out without any); the theme picker and the light/dark button are always there.
  */
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
   title: string
   /** Page actions: `type: 'checkbox'` with `checked` for settings. */
   items?: DropdownMenuItem[]
 }>(), { items: () => [] })
 const emit = defineEmits<{ select: [id: string, checked: boolean] }>()
 
-const { theme, toggle: toggleTheme } = useTheme()
+const { themes, themeId, mode, setTheme, setMode } = useThemeSelector()
+const themeItems = themes.map(theme => ({ label: theme.title, value: theme.id }))
 const route = useRoute()
 
 const PAGES = [
@@ -29,11 +30,6 @@ const PAGES = [
 /** /ci/<repo> belongs to the CI page. */
 const isCurrent = (to: string) => route.path === to || (to !== '/' && route.path.startsWith(`${to}/`))
 
-const menuItems = computed<DropdownMenuItem[]>(() => [
-  ...props.items,
-  { id: 'theme-dark', label: 'Dark mode', type: 'checkbox', checked: theme.value === 'dark' },
-])
-
 // The sticky block's height (banners included) as --app-header-height, so link targets land below it (.inbox-anchor).
 const sticky = ref<HTMLElement | null>(null)
 let resize: ResizeObserver | undefined
@@ -48,8 +44,7 @@ onBeforeUnmount(() => resize?.disconnect())
 
 function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
   const { id, checked } = event.detail
-  if (id === 'theme-dark') toggleTheme()
-  else emit('select', id, Boolean(checked))
+  emit('select', id, Boolean(checked))
 }
 </script>
 
@@ -106,11 +101,30 @@ function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
             {{ page.label }}
           </NuxtLink>
         </nav>
-        <div class="ml-auto sm:ml-0">
-          <!-- Client only: the menu's checked states depend on the theme, which the server cannot know. -->
+        <div class="ml-auto flex items-center gap-2 sm:ml-0">
+          <!-- Client only: the stored theme and the menu's checked state are unknown to the server. -->
           <ClientOnly>
+            <PDSSelect
+              :model-value="themeId"
+              :items="themeItems"
+              size="sm"
+              aria-label="Theme"
+              @update:model-value="(value: string | string[]) => setTheme(Array.isArray(value) ? (value[0] ?? '') : value)"
+            />
+            <PDSButton
+              appearance="outlined"
+              square
+              @click="setMode(mode === 'dark' ? 'light' : 'dark')"
+            >
+              <PDSIcon
+                :name="mode === 'dark' ? 'lucide:moon' : 'lucide:sun'"
+                size="16"
+              />
+              <span class="sr-only">{{ mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode' }}</span>
+            </PDSButton>
             <PDSDropdownMenu
-              :items="menuItems"
+              v-if="items.length"
+              :items="items"
               @select="onSelect"
             >
               <template #trigger>

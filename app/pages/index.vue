@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PDSExpCallout } from '@paqtdesign/experimental/vue'
 import type { RepoStatus } from '#shared/types/repo'
 
 const { overview, loading, githubLoading, fetching, error, autoRefresh, load, fetchRemotes } = useRepoOverview()
@@ -65,7 +64,7 @@ function setFilter(next: RepoFilter) {
 <template>
   <div class="min-h-screen">
     <a
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-black focus:p-3 focus:text-white"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-foreground focus:p-3 focus:text-background"
       href="#main-content"
     >Skip to content</a>
 
@@ -98,7 +97,7 @@ function setFilter(next: RepoFilter) {
       class="mx-auto flex w-full max-w-[84rem] flex-col gap-12 px-4 py-8 sm:px-8"
     >
       <!-- Persistent state (the data may be stale), so a callout rather than a toast. -->
-      <PDSExpCallout
+      <PDSCallout
         v-if="error"
         color="danger"
         appearance="subtle"
@@ -107,7 +106,7 @@ function setFilter(next: RepoFilter) {
         heading="Could not load the overview"
         :description="error"
         close
-        @pds-exp-callout-close="error = null"
+        @close="error = null"
       >
         <template #actions>
           <PDSButton
@@ -120,7 +119,7 @@ function setFilter(next: RepoFilter) {
             Try again
           </PDSButton>
         </template>
-      </PDSExpCallout>
+      </PDSCallout>
 
       <section
         v-if="hasContent"

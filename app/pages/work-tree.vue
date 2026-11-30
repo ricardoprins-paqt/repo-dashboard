@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PDSExpCallout } from '@paqtdesign/experimental/vue'
 import { BaseEdge, MarkerType, VueFlow, useVueFlow } from '@vue-flow/core'
 import type { Edge, Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -281,14 +280,14 @@ const LEGEND = [
         </PDSButton>
       </div>
 
-      <PDSExpCallout
+      <PDSCallout
         v-if="!graph.available"
         color="danger"
         appearance="subtle"
         heading="The status service does not answer"
         :description="graph.error ?? ''"
       />
-      <PDSExpCallout
+      <PDSCallout
         v-else-if="graph.githubError"
         color="warning"
         appearance="subtle"

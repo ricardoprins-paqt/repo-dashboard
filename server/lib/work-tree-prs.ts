@@ -199,7 +199,7 @@ export interface Hit {
 }
 
 /** One GitHub search: its cache key, the flags, search terms (a `-author:x` exclusion) and whether it looks at open PRs only. */
-export interface SearchRequest { key: string, flags: string[], terms?: string[], any?: boolean }
+export interface SearchRequest { key: string, flags: string[], terms?: string[], any?: boolean, limit?: number }
 export type SearchRunner = (request: SearchRequest) => Promise<Hit[]>
 
 const SEARCH_TTL_MS = 180_000
@@ -210,11 +210,11 @@ const OWN_OWNERS = ['paqtdesign', 'paqtcom', 'ricardoprins-paqt']
 const searchCache = new Map<string, { at: number, hits: Hit[] }>()
 
 /** The real search, through gh, kept for three minutes. */
-export const ghSearch: SearchRunner = async ({ key, flags, terms = [], any = false }) => {
+export const ghSearch: SearchRunner = async ({ key, flags, terms = [], any = false, limit = 100 }) => {
   const hit = searchCache.get(key)
   if (hit && Date.now() - hit.at < SEARCH_TTL_MS) return hit.hits
   try {
-    const { stdout } = await execFileAsync('gh', ['search', 'prs', ...(any ? [] : ['--state', 'open']), ...flags, '--json', 'repository,number,createdAt,author,isDraft', '-L', '100', ...(terms.length ? ['--', ...terms] : [])], {
+    const { stdout } = await execFileAsync('gh', ['search', 'prs', ...(any ? [] : ['--state', 'open']), ...flags, '--json', 'repository,number,createdAt,author,isDraft', '-L', String(limit), ...(terms.length ? ['--', ...terms] : [])], {
       timeout: 45_000,
       maxBuffer: 32 * 1024 * 1024,
       env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
@@ -289,15 +289,18 @@ export async function cachedViewer(fetchViewer: () => Promise<string | null>): P
 }
 
 /**
- * The open PRs of repos, without bots, as PR keys: "org/repo|label" to keys (the label is part of the key when given, for the
- * lab loop's `lab`). One search per repo, kept for three minutes.
+ * The open PRs of repos, without bots, as PR keys: "org/repo|label" to keys (the label is part of the key when given, for the lab
+ * loop's `lab`). One search per label for all its repos together (GitHub allows about 30 searches a minute), kept for three minutes.
  */
 export async function searchRepoPrs(wanted: Array<{ repo: string, label?: string | undefined }>, run: SearchRunner = ghSearch): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>()
-  const unique = [...new Map(wanted.map(w => [`${w.repo}|${w.label ?? ''}`, w])).entries()]
-  await pool(unique, CONCURRENCY, async ([id, { repo, label }]) => {
-    const hits = await run({ key: `repo:${id}`, flags: ['--repo', repo, ...(label ? ['--label', label] : [])] })
-    out.set(id, hits.filter(h => !isBot(h)).map(keyOf))
-  })
+  const byLabel = new Map<string, Set<string>>()
+  for (const w of wanted) byLabel.set(w.label ?? '', (byLabel.get(w.label ?? '') ?? new Set<string>()).add(w.repo))
+  for (const [label, repos] of byLabel) {
+    const list = [...repos].sort()
+    const hits = await run({ key: `repos:${label}:${list.join(',')}`, flags: [...list.flatMap(repo => ['--repo', repo]), ...(label ? ['--label', label] : [])], limit: 300 })
+    for (const repo of list) out.set(`${repo}|${label}`, [])
+    for (const h of hits) if (!isBot(h)) out.get(`${h.repository.nameWithOwner}|${label}`)?.push(keyOf(h))
+  }
   return out
 }

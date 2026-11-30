@@ -20,6 +20,7 @@ const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 
 }
 
 const NuxtLink = resolveComponent('NuxtLink')
+const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
 const node = computed(() => props.data)
 const kind = computed(() => KIND[node.value.kind])
 /** The title opens the thing the node is about: the PR on GitHub, the item or task or card in the dashboard. */
@@ -28,10 +29,12 @@ const hasTitleLink = computed(() => titleLink.value.url !== null || titleLink.va
 const cardCounts = computed(() => {
   const n = node.value
   if (n.kind !== 'card') return null
-  const tasks = `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'}`
-  return n.waiting ? `${tasks} · ${n.waiting} wait for you` : `${tasks} · nothing waits for you`
+  const things = n.status === 'reviews' || n.status === 'mine' || n.status === 'repo'
+    ? `${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
+    : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'}`
+  return n.waiting ? `${things} · ${n.waiting} wait for you` : `${things} · nothing waits for you`
 })
-const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
+const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
 </script>
 
 <template>
@@ -97,12 +100,22 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       <span
         v-else
         class="work-node__title"
+        :title="node.title"
       >{{ node.title }}</span>
       <span
         v-if="cardCounts"
         class="work-node__counts"
         :class="{ 'work-node__counts--waits': node.waiting > 0 }"
       >{{ cardCounts }}</span>
+      <button
+        v-if="node.folded > 0 || node.unfolded"
+        type="button"
+        class="work-node__fold"
+        :aria-expanded="node.unfolded"
+        @click="toggle(node.id)"
+      >
+        {{ node.unfolded ? 'Show fewer branches' : `Show ${node.folded} more branches` }}
+      </button>
       <span
         v-if="node.subtitle || node.since"
         class="work-node__meta"
@@ -149,20 +162,18 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 .work-node {
   box-sizing: border-box;
   width: 100%;
-  height: 100%;
+  min-height: 100%;
   border: 1px solid var(--pds-color-border);
   border-inline-start-width: 4px;
   border-radius: 0.5rem;
   background: var(--pds-color-surface);
   color: var(--pds-color-foreground);
-  overflow: hidden;
 }
 
 .work-node__body {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  block-size: 100%;
   padding: 0.5rem 0.625rem;
 }
 
@@ -184,7 +195,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   color: inherit;
   text-decoration: none;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
 }
 
 .work-node__title--link:hover { text-decoration: underline; }
@@ -213,8 +224,6 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   align-items: center;
   gap: 0.125rem 0.5rem;
   margin-block-start: auto;
-  max-block-size: 2.4rem;
-  overflow: hidden;
 }
 
 .work-link {
@@ -225,6 +234,19 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-link:hover { text-decoration-thickness: 2px; }
+
+.work-node__fold {
+  align-self: flex-start;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--pds-color-border-hover);
+  border-radius: 999px;
+  background: var(--pds-color-surface);
+  color: var(--pds-color-foreground);
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+
+.work-node__fold:focus-visible { outline: 2px solid var(--pds-color-brand); outline-offset: 2px; }
 
 .work-node a:focus-visible {
   outline: 2px solid var(--pds-color-brand);

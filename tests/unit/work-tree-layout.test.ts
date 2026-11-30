@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkEdge, WorkNode, WorkNodeKind } from '../../shared/types/work-tree'
-import { groupId, GROUP_FROM, layoutWorkTree, NODE_SIZE, roundedPath } from '../../app/utils/work-tree-layout'
+import { estimateSize, foldWideParents, FOLD_FROM, groupId, GROUP_FROM, layoutWorkTree, roundedPath } from '../../app/utils/work-tree-layout'
 
 const node = (id: string, kind: WorkNodeKind = 'task'): WorkNode => ({
-  id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, waiting: 0, links: [], url: null, route: null,
+  id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, links: [], url: null, route: null,
 })
 const edge = (source: string, target: string): WorkEdge => ({ id: `${source}->${target}`, source, target, kind: 'structure' })
 
@@ -20,7 +20,7 @@ describe('the work tree layout', () => {
     const nodes = [node('root', 'card'), ...Array.from({ length: 12 }, (_, i) => node(`t${i}`)), node('shared', 'pr')]
     const edges = [...nodes.filter(n => n.id.startsWith('t')).map(n => edge('root', n.id)), edge('t0', 'shared'), edge('t5', 'shared')]
     const { positions } = layoutWorkTree(nodes, edges, new Set([groupId('root')]))
-    const boxes = nodes.map(n => ({ ...positions.get(n.id)!, ...NODE_SIZE[n.kind] }))
+    const boxes = nodes.map(n => ({ ...positions.get(n.id)!, ...estimateSize(n) }))
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i]!
@@ -56,7 +56,7 @@ describe('the routes of the edges', () => {
       const route = routes.get(e.id)!
       expect(route.length, e.id).toBeGreaterThanOrEqual(2)
       for (const other of nodes.filter(n => n.id !== e.source && n.id !== e.target)) {
-        const box = { ...positions.get(other.id)!, ...NODE_SIZE[other.kind] }
+        const box = { ...positions.get(other.id)!, ...estimateSize(other) }
         for (let i = 0; i < route.length - 1; i++) expect(crosses(route[i]!, route[i + 1]!, box), `${e.id} through ${other.id}`).toBe(false)
       }
     }
@@ -88,9 +88,9 @@ describe('a parent with many leaves', () => {
     for (const l of list) {
       const p = layout.positions.get(l.id)!
       expect(p.x).toBeGreaterThanOrEqual(b.x)
-      expect(p.x + NODE_SIZE.pr.width).toBeLessThanOrEqual(b.x + b.width)
+      expect(p.x + estimateSize(list[0]!).width).toBeLessThanOrEqual(b.x + b.width)
       expect(p.y).toBeGreaterThanOrEqual(b.y)
-      expect(p.y + NODE_SIZE.pr.height).toBeLessThanOrEqual(b.y + b.height)
+      expect(p.y + estimateSize(list[0]!).height).toBeLessThanOrEqual(b.y + b.height)
     }
     expect(layout.routes.has(`t->${groupId('t')}`)).toBe(true)
   })
@@ -142,7 +142,7 @@ describe('a parent with many leaves', () => {
     const layout = layoutWorkTree(nodes, edges, new Set([groupId('t1'), groupId('t2')]))
     const rects = [
       ...layout.groups.map(g => ({ id: g.id, x: g.x, y: g.y, width: g.width, height: g.height })),
-      ...nodes.filter(n => !n.id.startsWith('leaf') && !n.id.startsWith('bleaf')).map(n => ({ id: n.id, ...layout.positions.get(n.id)!, ...NODE_SIZE[n.kind] })),
+      ...nodes.filter(n => !n.id.startsWith('leaf') && !n.id.startsWith('bleaf')).map(n => ({ id: n.id, ...layout.positions.get(n.id)!, ...estimateSize(n) })),
     ]
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
@@ -154,5 +154,62 @@ describe('a parent with many leaves', () => {
     }
     // A grid is as wide as four columns, so a view stays about as wide as a laptop screen.
     expect(Math.max(...layout.groups.map(g => g.width))).toBeLessThan(1400)
+  })
+})
+
+describe('the size of a node', () => {
+  it('grows with a long title and many links, up to three lines of title', () => {
+    const plain = node('a')
+    const long = { ...node('b'), title: 'x'.repeat(200), links: Array.from({ length: 9 }, (_, i) => ({ label: `L${i}`, url: null, route: '/x' })) }
+    expect(estimateSize(long).height).toBeGreaterThan(estimateSize(plain).height)
+    expect(estimateSize({ ...plain, title: 'x'.repeat(500) }).height).toBe(estimateSize({ ...plain, title: 'x'.repeat(100) }).height)
+  })
+
+  it('lays out with the measured size, so a node that grew pushes its children down instead of overlapping them', () => {
+    const nodes = [node('a'), node('b')]
+    const small = layoutWorkTree(nodes, [edge('a', 'b')]).positions
+    const grown = layoutWorkTree(nodes, [edge('a', 'b')], new Set(), new Map([['a', { width: 280, height: 400 }]])).positions
+    expect(grown.get('b')!.y - grown.get('a')!.y).toBeGreaterThanOrEqual(400)
+    expect(grown.get('b')!.y - grown.get('a')!.y).toBeGreaterThan(small.get('b')!.y - small.get('a')!.y)
+  })
+})
+
+describe('folding a parent with many branches', () => {
+  // card -> 15 tasks, each with one PR below it; task t14 is the newest, t0 waits for Ricardo.
+  const tasks = Array.from({ length: FOLD_FROM + 3 }, (_, i) => ({ ...node(`t${i}`), since: `2026-11-${String(10 + i).padStart(2, '0')}T00:00:00Z`, waitsForYou: i === 5 }))
+  const prsBelow = tasks.map((t, i) => node(`p${i}`, 'pr'))
+  const all = [node('card', 'card'), ...tasks, ...prsBelow]
+  const edges = [...tasks.map(t => edge('card', t.id)), ...tasks.map((t, i) => edge(t.id, `p${i}`))]
+
+  it('keeps twelve branches, what waits for Ricardo first and then the oldest, and says how many are folded', () => {
+    const folded = foldWideParents(all, edges)
+    const ids = folded.nodes.map(n => n.id)
+    expect(ids).toContain('t5')
+    expect(ids).toContain('t0')
+    expect(ids).not.toContain('t14')
+    expect(folded.nodes.filter(n => n.id.startsWith('t'))).toHaveLength(FOLD_FROM)
+    expect(folded.nodes.find(n => n.id === 'card')).toMatchObject({ folded: 3, unfolded: false })
+  })
+
+  it('takes with the folded branches what only they lead to, and no edge to a node that is gone', () => {
+    const folded = foldWideParents(all, edges)
+    const ids = new Set(folded.nodes.map(n => n.id))
+    expect(ids.has('p14')).toBe(false)
+    expect(ids.has('p0')).toBe(true)
+    expect(folded.edges.every(e => ids.has(e.source) && ids.has(e.target))).toBe(true)
+  })
+
+  it('keeps a node that a branch that stays also leads to', () => {
+    const shared = node('shared', 'pr')
+    const withShared = foldWideParents([...all, shared], [...edges, edge('t14', 'shared'), edge('t0', 'shared')])
+    expect(withShared.nodes.some(n => n.id === 'shared')).toBe(true)
+  })
+
+  it('shows everything once the parent is unfolded, and leaves a small parent alone', () => {
+    const open = foldWideParents(all, edges, new Set(['card']))
+    expect(open.nodes).toHaveLength(all.length)
+    expect(open.nodes.find(n => n.id === 'card')).toMatchObject({ folded: 0, unfolded: true })
+    const few = foldWideParents(all.slice(0, 4), edges.slice(0, 2))
+    expect(few.nodes.find(n => n.id === 'card')).toMatchObject({ folded: 0, unfolded: false })
   })
 })

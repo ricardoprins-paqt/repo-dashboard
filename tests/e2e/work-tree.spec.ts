@@ -143,3 +143,25 @@ test('the links in a node can be clicked', async ({ page }) => {
   await page.getByTestId('work-node-item:10').getByRole('link', { name: 'T-1' }).click()
   await expect(page).toHaveURL(/\/inbox#task-1$/)
 })
+
+test('folds a parent with many branches to twelve, until unfolded', async ({ page }) => {
+  const tasks = Array.from({ length: 15 }, (_, i) => ({ ...workTreeFixture.nodes[2]!, id: `task:${100 + i}`, title: `Task ${i}`, route: `/inbox#task-${100 + i}`, since: `2026-11-${String(10 + i).padStart(2, '0')}T00:00:00Z` }))
+  const children = tasks.map((t, i) => ({ ...workTreeFixture.nodes[4]!, id: `pr:acme/app#${200 + i}`, title: `PR of task ${i}`, url: `https://github.com/acme/app/pull/${200 + i}`, links: [] }))
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      nodes: [workTreeFixture.nodes[0]!, ...tasks, ...children],
+      edges: [...tasks.map(t => ({ id: `card:1->${t.id}`, source: 'card:1', target: t.id, kind: 'structure' })), ...tasks.map((t, i) => ({ id: `${t.id}->${children[i]!.id}`, source: t.id, target: children[i]!.id, kind: 'structure' }))],
+    },
+  }))
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const card = page.getByTestId('work-node-card:1')
+  const drawnTasks = page.locator('[data-testid^="work-node-task:1"]')
+  await expect(drawnTasks).toHaveCount(12)
+  await card.getByRole('button', { name: 'Show 3 more branches' }).click()
+  await page.locator('.vue-flow__controls-fitview').click()
+  await expect(drawnTasks).toHaveCount(15)
+  await card.getByRole('button', { name: 'Show fewer branches' }).click()
+  await expect(drawnTasks).toHaveCount(12)
+})

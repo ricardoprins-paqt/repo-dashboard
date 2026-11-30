@@ -1,7 +1,7 @@
 import type { WorkNode, WorkTreeResponse } from '../../shared/types/work-tree'
 
 const node = (partial: Partial<WorkNode> & Pick<WorkNode, 'id' | 'kind' | 'title'>): WorkNode => ({
-  subtitle: null, session: null, since: '2026-11-29T08:00:00Z', waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, waiting: 0, links: [], url: null, route: null, ...partial,
+  subtitle: null, session: null, since: '2026-11-29T08:00:00Z', waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, links: [], url: null, route: null, ...partial,
 })
 
 /** A card with a task that waits for a decision, whose PR is stacked on another PR, and a review that waits for Ricardo. */

@@ -65,6 +65,11 @@ export interface WorkTreeInput {
   /** What GitHub says, by "org/repo#123"; PRs missing here show with what the inbox knows. */
   prs: Map<string, WorkPrInfo>
   scope?: WorkScope
+  /**
+   * Open PRs from GitHub that no task has to mention: what waits for Ricardo's review (colleagues', or asked of him) and his own
+   * open PRs. Each key is in `prs`.
+   */
+  github?: { reviews: string[], mine: string[] }
 }
 
 const kindOfItem = (item: InboxItem): WorkNodeKind => (item.kind === 'fyi' ? 'question' : item.kind)
@@ -93,7 +98,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     return nodes.get(n.id)!
   }
   const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, waiting: 0, links: [], url: null, route: null, ...n,
+    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, links: [], url: null, route: null, ...n,
   })
 
   // Which tasks are in the picture.
@@ -247,6 +252,51 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     for (const id of waits) if (!blocking.includes(id)) edge(taskId, id, 'structure')
   }
 
+  // GitHub as a second source: PRs that wait for Ricardo's review and his own open PRs that no task mentions. A PR hangs under the
+  // task whose branch it is (same repo and branch); the others go under "Reviews for you" or "Your other open PRs", per repo.
+  const branchTask = new Map<string, string>()
+  for (const task of tasks) {
+    if (task.repo && task.branch) {
+      branchTask.set(`${task.repo.includes('/') ? task.repo : ''}|${task.repo.split('/').pop()}|${task.branch}`, `task:${task.id}`)
+    }
+  }
+  const taskOfBranch = (info: WorkPrInfo): string | undefined => {
+    const short = info.repo.split('/')[1] ?? info.repo
+    return branchTask.get(`${info.repo}|${short}|${info.head}`) ?? branchTask.get(`|${short}|${info.head}`)
+  }
+  /** Per repo while there are few repos; with many repos the PRs sit in one group (each says its repo), so the row stays short. */
+  const PER_REPO_UP_TO = 4
+  const placeGithub = (keys: string[], root: { id: string, title: string, status: 'reviews' | 'mine' }) => {
+    const loose: WorkPrInfo[] = []
+    for (const key of keys) {
+      const info = input.prs.get(key)
+      if (!info || info.state !== 'OPEN') continue
+      const own = nodes.has(`pr:${key}`)
+      const id = prNode(key, root.status === 'reviews')
+      if (root.status === 'reviews') nodes.get(id)!.waitsForYou = true
+      if (own) continue
+      const task = taskOfBranch(info)
+      if (task && nodes.has(task)) edge(task, id, 'structure')
+      else loose.push(info)
+    }
+    if (!loose.length) return
+    node(base({ id: root.id, kind: 'card', title: root.title, status: root.status, muted: root.status === 'mine', route: null }))
+    const repos = [...new Set(loose.map(i => i.repo))]
+    for (const info of loose) {
+      const id = `pr:${info.key}`
+      if (repos.length > PER_REPO_UP_TO) {
+        edge(root.id, id, 'structure')
+        continue
+      }
+      const repoId = `${root.id}:${info.repo}`
+      node(base({ id: repoId, kind: 'card', title: info.repo.split('/')[1] ?? info.repo, subtitle: info.repo.split('/')[0] ?? null, status: 'repo', muted: root.status === 'mine' }))
+      edge(root.id, repoId, 'structure')
+      edge(repoId, id, 'structure')
+    }
+  }
+  placeGithub(input.github?.reviews ?? [], { id: 'reviews', title: 'Reviews for you', status: 'reviews' })
+  placeGithub(input.github?.mine ?? [], { id: 'mine', title: 'Your other open PRs', status: 'mine' })
+
   // A PR stacked on another PR hangs under it, also when that PR is not ours.
   const byHead = new Map<string, WorkPrInfo>()
   for (const info of input.prs.values()) if (info.state === 'OPEN') byHead.set(`${info.repo}:${info.head}`, info)
@@ -298,6 +348,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
   const countFor = (cardNode: WorkNode) => {
     const under = below(cardNode.id)
     cardNode.tasks = under.filter(n => n.kind === 'task').length
+    cardNode.prs = under.filter(n => n.kind === 'pr').length
     cardNode.waiting = under.filter(n => n.waitsForYou).length
   }
   for (const n of nodes.values()) if (n.kind === 'card') countFor(n)
@@ -308,12 +359,17 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     const n = nodes.get(`card:${card.id}`)
     if (n) roots.push(n)
   }
+  for (const id of ['reviews', 'mine']) {
+    const n = nodes.get(id)
+    if (n) roots.push(n)
+  }
   if ([...edges.values()].some(e => e.source === 'card:none')) {
     const none = base({ id: 'card:none', kind: 'card', title: 'Not on a card', muted: true, status: 'none', route: '/focus' })
     countFor(none)
     roots.push(none)
   }
-  const rest = [...nodes.values()].filter(n => n.kind !== 'card')
+  const rootIds = new Set(roots.map(n => n.id))
+  const rest = [...nodes.values()].filter(n => !rootIds.has(n.id))
   const ordered = [...roots, ...rest]
   // A dependency drawn twice is noise: when a node already hangs under a child of X (#261 under #260 under the task), the
   // plain "belongs to" edge X -> node is left out. Edges that say something (waits, stacked, conflict) always stay.

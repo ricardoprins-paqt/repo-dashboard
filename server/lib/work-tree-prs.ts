@@ -186,3 +186,71 @@ export async function fetchStackParents(prs: Iterable<WorkPrInfo>, viewer: strin
   }
   return out
 }
+
+/** A PR found by a GitHub search. */
+interface Hit {
+  repository: { nameWithOwner: string }
+  number: number
+  createdAt: string
+  author: { login: string, is_bot?: boolean } | null
+}
+
+const SEARCH_TTL_MS = 180_000
+/** Review requests older than this are left out: they are old noise. */
+const REVIEW_MAX_AGE_MS = 90 * 24 * 3600_000
+const OWN_OWNERS = ['paqtdesign', 'paqtcom', 'ricardoprins-paqt']
+
+const searchCache = new Map<string, { at: number, hits: Hit[] }>()
+
+async function search(key: string, args: string[]): Promise<Hit[]> {
+  const hit = searchCache.get(key)
+  if (hit && Date.now() - hit.at < SEARCH_TTL_MS) return hit.hits
+  try {
+    const { stdout } = await execFileAsync('gh', ['search', 'prs', '--state', 'open', ...args, '--json', 'repository,number,createdAt,author', '-L', '100'], {
+      timeout: 45_000,
+      maxBuffer: 32 * 1024 * 1024,
+      env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
+    })
+    const hits = JSON.parse(stdout) as Hit[]
+    searchCache.set(key, { at: Date.now(), hits })
+    return hits
+  }
+  catch {
+    // GitHub does not answer: keep what was found before, or nothing.
+    return searchCache.get(key)?.hits ?? []
+  }
+}
+
+const isBot = (h: Hit) => Boolean(h.author?.is_bot) || /\[bot\]$/.test(h.author?.login ?? '') || /^dependabot/.test(h.author?.login ?? '')
+const keyOf = (h: Hit) => `${h.repository.nameWithOwner}#${h.number}`
+
+/**
+ * What GitHub says waits for Ricardo, as PR keys: (reviews) open non-draft PRs of colleagues in paqtdesign and open PRs where his
+ * review is requested, without bots and without PRs older than three months; (mine) his own open PRs in his organisations.
+ * The searches are kept for three minutes.
+ */
+export async function searchWork(viewer: string | null, now = Date.now()): Promise<{ reviews: string[], mine: string[] }> {
+  const me = viewer?.toLowerCase() ?? null
+  const [colleagues, requested, ...own] = await Promise.all([
+    search('colleagues', ['--owner', 'paqtdesign', '--draft=false']),
+    search('requested', ['--review-requested', '@me']),
+    ...(me ? OWN_OWNERS.map(owner => search(`own:${owner}`, ['--owner', owner, '--author', me])) : []),
+  ])
+  const reviews = new Set<string>()
+  for (const h of colleagues) if (!isBot(h) && h.author?.login.toLowerCase() !== me) reviews.add(keyOf(h))
+  for (const h of requested) if (!isBot(h) && now - Date.parse(h.createdAt) < REVIEW_MAX_AGE_MS) reviews.add(keyOf(h))
+  const mine = new Set<string>()
+  for (const h of own.flat()) mine.add(keyOf(h))
+  for (const key of reviews) mine.delete(key)
+  return { reviews: [...reviews], mine: [...mine] }
+}
+
+let viewerCache: { at: number, login: string | null } | undefined
+
+/** The signed-in GitHub user, asked once in ten minutes. */
+export async function cachedViewer(fetchViewer: () => Promise<string | null>): Promise<string | null> {
+  if (viewerCache && Date.now() - viewerCache.at < 600_000) return viewerCache.login
+  const login = await fetchViewer()
+  if (login) viewerCache = { at: Date.now(), login }
+  return login
+}

@@ -282,3 +282,69 @@ describe('edges drawn twice', () => {
     expect(both.edges.filter(e => e.kind === 'conflict')).toHaveLength(2)
   })
 })
+
+describe('GitHub as a second source', () => {
+  const repoPr = (number: number, partial: Partial<WorkPrInfo> = {}) => pr(number, { author: 'jenny', ...partial })
+
+  it('puts the PRs that wait for Ricardo under "Reviews for you", per repo, with the Waits for you mark', () => {
+    const { nodes, edges } = buildWorkTree({
+      tasks: [],
+      cards: [],
+      prs: prs(repoPr(1), repoPr(2, { repo: 'acme/other', key: 'acme/other#2', url: 'https://github.com/acme/other/pull/2' })),
+      github: { reviews: ['acme/app#1', 'acme/other#2'], mine: [] },
+    })
+    expect(nodes.find(x => x.id === 'reviews')).toMatchObject({ kind: 'card', title: 'Reviews for you', status: 'reviews', prs: 2, waiting: 2 })
+    expect(hasEdge(edges, 'reviews', 'reviews:acme/app')).toBe(true)
+    expect(hasEdge(edges, 'reviews:acme/app', 'pr:acme/app#1')).toBe(true)
+    expect(hasEdge(edges, 'reviews:acme/other', 'pr:acme/other#2')).toBe(true)
+    expect(nodes.find(x => x.id === 'pr:acme/app#1')).toMatchObject({ waitsForYou: true, external: true })
+  })
+
+  it('marks a PR a task already mentions instead of adding it twice, and leaves out merged and unknown PRs', () => {
+    const { nodes } = buildWorkTree({
+      tasks: [task(1, { pr_url: url(1) })],
+      cards: [],
+      prs: prs(repoPr(1), repoPr(2, { state: 'MERGED' })),
+      github: { reviews: ['acme/app#1', 'acme/app#2', 'acme/app#3'], mine: [] },
+    })
+    expect(nodes.filter(x => x.id === 'pr:acme/app#1')).toHaveLength(1)
+    expect(nodes.find(x => x.id === 'pr:acme/app#1')?.waitsForYou).toBe(true)
+    expect(ids(nodes)).not.toContain('pr:acme/app#2')
+    expect(ids(nodes)).not.toContain('pr:acme/app#3')
+    expect(ids(nodes)).not.toContain('reviews')
+  })
+
+  it('hangs an own PR under the task whose repo and branch it has, and puts the others under "Your other open PRs"', () => {
+    const { nodes, edges } = buildWorkTree({
+      tasks: [task(1, { repo: 'acme/app', branch: 'feature/mine' })],
+      cards: [],
+      prs: prs(pr(1, { head: 'feature/mine' }), pr(2, { head: 'feature/other', isDraft: true })),
+      github: { reviews: [], mine: ['acme/app#1', 'acme/app#2'] },
+    })
+    expect(hasEdge(edges, 'task:1', 'pr:acme/app#1')).toBe(true)
+    expect(hasEdge(edges, 'mine:acme/app', 'pr:acme/app#2')).toBe(true)
+    expect(nodes.find(x => x.id === 'mine')).toMatchObject({ title: 'Your other open PRs', prs: 1, waiting: 0 })
+    expect(nodes.find(x => x.id === 'pr:acme/app#2')).toMatchObject({ waitsForYou: false, muted: true })
+    // The short repo name of a task matches too.
+    const short = buildWorkTree({ tasks: [task(2, { repo: 'app', branch: 'feature/mine' })], cards: [], prs: prs(pr(1, { head: 'feature/mine' })), github: { reviews: [], mine: ['acme/app#1'] } })
+    expect(hasEdge(short.edges, 'task:2', 'pr:acme/app#1')).toBe(true)
+  })
+
+  it('puts the PRs of many repos in one group instead of one node per repo', () => {
+    const list = Array.from({ length: 6 }, (_, i) => pr(10 + i, { repo: `acme/r${i}`, key: `acme/r${i}#${10 + i}`, url: `https://github.com/acme/r${i}/pull/${10 + i}` }))
+    const { nodes, edges } = buildWorkTree({ tasks: [], cards: [], prs: prs(...list), github: { reviews: [], mine: list.map(l => l.key) } })
+    expect(nodes.some(x => x.status === 'repo')).toBe(false)
+    expect(list.every(l => hasEdge(edges, 'mine', `pr:${l.key}`))).toBe(true)
+    expect(nodes.find(x => x.id === 'mine')).toMatchObject({ prs: 6 })
+  })
+
+  it('keeps the roots in order: cards, reviews, own PRs, not on a card', () => {
+    const { nodes } = buildWorkTree({
+      tasks: [task(1)],
+      cards: [{ id: 3, title: 'C', status: 'focused', position: 1, updated: '' }],
+      prs: prs(pr(1), pr(2)),
+      github: { reviews: ['acme/app#1'], mine: ['acme/app#2'] },
+    })
+    expect(ids(nodes).filter(i => ['card:3', 'reviews', 'mine', 'card:none'].includes(i))).toEqual(['card:3', 'reviews', 'mine', 'card:none'])
+  })
+})

@@ -30,11 +30,15 @@ export interface WorkNode {
   external: boolean
   /** More than one item grouped into this node. */
   count: number
-  /** A card: focused or parked. A task: its status. */
+  /** A card: focused or parked; "reviews", "mine" and "repo" for the groups of GitHub PRs. A task: its status. */
   status: string | null
   /** A card: how many tasks are under it, and how many things under it wait for Ricardo. */
   tasks: number
+  prs: number
   waiting: number
+  /** Set by the page: how many of its children are folded away (and whether they are unfolded now). */
+  folded: number
+  unfolded: boolean
   /** Everything the node refers to: the item, the task, the PRs, the card's own links. */
   links: WorkLink[]
   /** Opens in a new tab (a PR). */

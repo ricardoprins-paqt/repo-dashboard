@@ -12,6 +12,20 @@ export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> 
   conflict: { width: 280, height: 134 },
 }
 
+export interface Size { width: number, height: number }
+
+/**
+ * A first guess of a node's size from its text: the title wraps at about 34 characters (three lines at most) and the links wrap
+ * three to a line. The page measures the real size once the node is drawn and lays out again with it.
+ */
+export function estimateSize(n: WorkNode): Size {
+  const min = NODE_SIZE[n.kind]
+  const titleLines = Math.min(3, Math.max(1, Math.ceil(n.title.length / 34)))
+  const linkRows = Math.ceil(n.links.length / 3)
+  const extra = (titleLines - 2) * 16 + Math.max(0, linkRows - 1) * 16 + (n.kind === 'card' ? 16 : 0)
+  return { width: min.width, height: Math.max(min.height, min.height + extra) }
+}
+
 export interface Position { x: number, y: number }
 
 /** A parent with many leaf children: the leaves sit in a grid inside a box under it, not in one long row. */
@@ -42,6 +56,8 @@ export interface WorkLayout {
   hidden: Set<string>
   /** The edges to draw: a grouped parent has one edge to its box, not one per leaf. */
   edges: WorkEdge[]
+  /** The size each node was laid out with. */
+  sizes: Map<string, Size>
 }
 
 /** A parent with at least this many leaf children gets a grid. */
@@ -76,7 +92,8 @@ function byAttention(a: WorkNode, b: WorkNode): number {
  * columns inside one box, ordered by what waits for Ricardo and then by age, so a row never gets long; the grid shows two rows
  * until it is unfolded (`expanded` has the group ids).
  */
-export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: ReadonlySet<string> = new Set()): WorkLayout {
+export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: ReadonlySet<string> = new Set(), measured: ReadonlyMap<string, Size> = new Map()): WorkLayout {
+  const sizeOf = (n: WorkNode): Size => measured.get(n.id) ?? estimateSize(n)
   const byId = new Map(nodes.map(n => [n.id, n]))
   const valid = edges.filter(e => byId.has(e.source) && byId.has(e.target))
   const outgoing = new Map<string, WorkEdge[]>()
@@ -105,7 +122,7 @@ export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: R
     const isOpen = expanded.has(id)
     const foldedAt = COLUMNS * FOLDED_ROWS
     const shown = isOpen || leaves.length <= foldedAt ? leaves : leaves.slice(0, foldedAt)
-    const cell = { width: Math.max(...leaves.map(n => NODE_SIZE[n.kind].width)), height: Math.max(...leaves.map(n => NODE_SIZE[n.kind].height)) }
+    const cell = { width: Math.max(...leaves.map(n => sizeOf(n).width)), height: Math.max(...leaves.map(n => sizeOf(n).height)) }
     const columns = Math.min(COLUMNS, shown.length)
     const rows = Math.ceil(shown.length / columns)
     const foldable = leaves.length > foldedAt
@@ -126,7 +143,7 @@ export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: R
   const graph = new dagre.graphlib.Graph()
   graph.setGraph({ rankdir: 'TB', nodesep: 36, ranksep: 90, edgesep: 24, marginx: 20, marginy: 20 })
   graph.setDefaultEdgeLabel(() => ({}))
-  for (const n of nodes) if (!inGroup.has(n.id)) graph.setNode(n.id, { ...NODE_SIZE[n.kind] })
+  for (const n of nodes) if (!inGroup.has(n.id)) graph.setNode(n.id, { ...sizeOf(n) })
   for (const box of boxes) graph.setNode(box.id, { ...sizes.get(box.id)! })
   for (const e of drawn) graph.setEdge(e.source, e.target)
   dagre.layout(graph)
@@ -135,7 +152,7 @@ export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: R
   for (const n of nodes) {
     if (inGroup.has(n.id)) continue
     const placed = graph.node(n.id)
-    const size = NODE_SIZE[n.kind]
+    const size = sizeOf(n)
     positions.set(n.id, { x: Math.round(placed.x - size.width / 2), y: Math.round(placed.y - size.height / 2) })
   }
   const hidden = new Set<string>()
@@ -159,7 +176,8 @@ export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: R
     if (points?.length) routes.set(e.id, points.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) })))
   }
   const groups: LayoutGroup[] = boxes.map(({ leaves: _leaves, cell: _cell, edgeKind: _kind, ...rest }) => rest)
-  return { positions, routes, groups, hidden, edges: drawn }
+  const nodeSizes = new Map(nodes.map(n => [n.id, sizeOf(n)]))
+  return { positions, routes, groups, hidden, edges: drawn, sizes: nodeSizes }
 }
 
 /** An SVG path through the points with rounded corners. */
@@ -184,4 +202,51 @@ export function roundedPath(points: Position[], radius = 10): string {
   }
   const last = points[points.length - 1]!
   return `${d} L ${last.x} ${last.y}`
+}
+
+/** A parent with more children that have children of their own than this folds the others away. */
+export const FOLD_FROM = 12
+
+/**
+ * Folds the branches of a parent with many children (a card with thirty tasks): the first `FOLD_FROM` stay, what waits for Ricardo
+ * first and then the oldest, the rest is hidden with everything only they lead to. The parent says how many are folded; a parent
+ * in `unfolded` shows all. Leaves are not folded here: they sit in a grid.
+ */
+export function foldWideParents(nodes: WorkNode[], edges: WorkEdge[], unfolded: ReadonlySet<string> = new Set()): { nodes: WorkNode[], edges: WorkEdge[] } {
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  const outgoing = new Map<string, WorkEdge[]>()
+  const incoming = new Map<string, WorkEdge[]>()
+  for (const e of edges) {
+    if (!byId.has(e.source) || !byId.has(e.target)) continue
+    outgoing.set(e.source, [...(outgoing.get(e.source) ?? []), e])
+    incoming.set(e.target, [...(incoming.get(e.target) ?? []), e])
+  }
+  const removed = new Set<string>()
+  const patched = new Map<string, WorkNode>()
+  for (const n of nodes) {
+    const branches = (outgoing.get(n.id) ?? []).map(e => byId.get(e.target)!).filter(c => outgoing.has(c.id))
+    if (branches.length <= FOLD_FROM) continue
+    if (unfolded.has(n.id)) {
+      patched.set(n.id, { ...n, unfolded: true })
+      continue
+    }
+    const cut = [...branches].sort(byAttention).slice(FOLD_FROM)
+    // What only the folded branches lead to goes with them.
+    const gone = new Set(cut.map(c => c.id))
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const [id, ins] of incoming) {
+        if (gone.has(id) || id === n.id) continue
+        if (ins.length && ins.every(e => gone.has(e.source))) {
+          gone.add(id)
+          grew = true
+        }
+      }
+    }
+    for (const id of gone) removed.add(id)
+    patched.set(n.id, { ...n, folded: cut.length })
+  }
+  const kept = nodes.filter(n => !removed.has(n.id)).map(n => patched.get(n.id) ?? n)
+  return { nodes: kept, edges: edges.filter(e => !removed.has(e.source) && !removed.has(e.target)) }
 }

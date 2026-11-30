@@ -6,8 +6,8 @@ import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import type { WorkEdge, WorkNode, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
-import { layoutWorkTree, NODE_SIZE, roundedPath } from '~/utils/work-tree-layout'
-import type { LayoutGroup } from '~/utils/work-tree-layout'
+import { foldWideParents, layoutWorkTree, roundedPath } from '~/utils/work-tree-layout'
+import type { LayoutGroup, Size } from '~/utils/work-tree-layout'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
@@ -67,7 +67,7 @@ onMounted(() => {
 
 interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean }
 const views = computed<ViewOption[]>(() => [
-  ...graph.value.nodes.filter(n => n.kind === 'card').map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted })),
+  ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted })),
   { id: 'all', label: 'All', tasks: graph.value.nodes.filter(n => n.kind === 'task').length, waiting: waiting.value, muted: false },
 ])
 const view = computed(() => {
@@ -104,9 +104,9 @@ const shown = computed(() => (view.value === 'all' ? graph.value : treeOf(graph.
 
 const nodes = ref<Node<WorkNode | LayoutGroup>[]>([])
 const edges = ref<Edge[]>([])
-const { fitView, onNodesInitialized } = useVueFlow()
+const { fitView, onNodesInitialized, getNodes } = useVueFlow()
 
-// Grids with many leaves show two rows until they are unfolded.
+// Grids with many leaves show two rows, and a parent with many branches shows twelve, until they are unfolded.
 const expanded = ref(new Set<string>())
 provide('workTreeToggle', (id: string) => {
   const next = new Set(expanded.value)
@@ -117,11 +117,18 @@ provide('workTreeToggle', (id: string) => {
 // Lay out again whenever the data or the view changes. The viewport (zoom and position) is only fitted for a new view; a refresh
 // of the same view keeps it.
 let needFit = true
+// The real height of each node once it is drawn (a title of three lines, many links): the layout uses it, so nothing overlaps.
+const measured = ref(new Map<string, Size>())
+let usedSizes = new Map<string, Size>()
+let rounds = 0
 watch(view, () => {
   needFit = true
+  rounds = 0
 })
-watch([shown, expanded], ([g, open]) => {
-  const layout = layoutWorkTree(g.nodes, g.edges, open)
+watch([shown, expanded, measured], ([whole, open, sizes]) => {
+  const g = { ...whole, ...foldWideParents(whole.nodes, whole.edges, open) }
+  const layout = layoutWorkTree(g.nodes, g.edges, open, sizes)
+  usedSizes = layout.sizes
   const { positions, routes } = layout
   const title = new Map(g.nodes.map(n => [n.id, n.title]))
   for (const box of layout.groups) title.set(box.id, `${box.total} ${box.noun}`)
@@ -140,7 +147,7 @@ watch([shown, expanded], ([g, open]) => {
     type: 'work',
     position: positions.get(n.id) ?? { x: 0, y: 0 },
     data: n,
-    style: { width: `${NODE_SIZE[n.kind].width}px`, height: `${NODE_SIZE[n.kind].height}px` },
+    style: { width: `${(usedSizes.get(n.id) ?? { width: 280 }).width}px` },
     ...fixed,
   }))
   nodes.value = [...boxes, ...real]
@@ -158,11 +165,31 @@ watch([shown, expanded], ([g, open]) => {
   }))
 }, { immediate: true })
 
-onNodesInitialized(() => {
-  if (!needFit || !nodes.value.length) return
-  needFit = false
-  void fitView({ padding: 0.12, minZoom: view.value === 'all' ? 0.05 : 0.1, maxZoom: 1 })
-})
+/** Reads the real size of the drawn nodes; when one differs from what the layout used, lays out again with it. */
+function settle() {
+  const changed = new Map(measured.value)
+  let differs = false
+  for (const n of getNodes.value) {
+    if (n.type !== 'work' || !n.dimensions.height) continue
+    const used = usedSizes.get(n.id)
+    if (used && Math.abs(used.height - n.dimensions.height) > 2) {
+      changed.set(n.id, { width: used.width, height: Math.ceil(n.dimensions.height) })
+      differs = true
+    }
+  }
+  if (differs && rounds < 4) {
+    rounds += 1
+    measured.value = changed
+    return
+  }
+  if (needFit && nodes.value.length) {
+    needFit = false
+    void fitView({ padding: 0.12, minZoom: view.value === 'all' ? 0.05 : 0.1, maxZoom: 1 })
+  }
+}
+onNodesInitialized(settle)
+// After a new layout the nodes keep their size; check once more that nothing changed, then fit.
+watch(measured, () => nextTick(() => setTimeout(settle, 60)))
 
 const miniMapColor = (node: Node<WorkNode | LayoutGroup>) => {
   const n = node.type === 'work' ? node.data as WorkNode : undefined

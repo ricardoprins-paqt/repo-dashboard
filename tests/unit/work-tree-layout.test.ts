@@ -8,12 +8,12 @@ const node = (id: string, kind: WorkNodeKind = 'task'): WorkNode => ({
 const edge = (source: string, target: string): WorkEdge => ({ id: `${source}->${target}`, source, target, kind: 'structure' })
 
 describe('the work tree layout', () => {
-  it('puts a child to the right of its parent and gives every node a place', () => {
+  it('puts a child below its parent and gives every node a place', () => {
     const nodes = [node('a', 'card'), node('b'), node('c', 'pr')]
     const positions = layoutWorkTree(nodes, [edge('a', 'b'), edge('b', 'c')])
     expect([...positions.keys()].sort()).toEqual(['a', 'b', 'c'])
-    expect(positions.get('b')!.x).toBeGreaterThan(positions.get('a')!.x)
-    expect(positions.get('c')!.x).toBeGreaterThan(positions.get('b')!.x)
+    expect(positions.get('b')!.y).toBeGreaterThan(positions.get('a')!.y)
+    expect(positions.get('c')!.y).toBeGreaterThan(positions.get('b')!.y)
   })
 
   it('never lets two nodes overlap, also for many siblings and a shared child', () => {

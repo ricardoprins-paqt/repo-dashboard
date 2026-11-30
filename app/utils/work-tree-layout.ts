@@ -15,12 +15,12 @@ export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> 
 export interface Position { x: number, y: number }
 
 /**
- * Places the nodes left to right: what must happen first on the left, what waits for it to the right, nothing overlapping. The result is
+ * Places the nodes top to bottom: what must happen first at the top, what waits for it below, nothing overlapping. The result is
  * the top-left corner of each node, which is what Vue Flow wants.
  */
 export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[]): Map<string, Position> {
   const graph = new dagre.graphlib.Graph()
-  graph.setGraph({ rankdir: 'LR', nodesep: 16, ranksep: 90, marginx: 20, marginy: 20 })
+  graph.setGraph({ rankdir: 'TB', nodesep: 24, ranksep: 70, marginx: 20, marginy: 20 })
   graph.setDefaultEdgeLabel(() => ({}))
   for (const n of nodes) graph.setNode(n.id, { ...NODE_SIZE[n.kind] })
   for (const e of edges) if (graph.hasNode(e.source) && graph.hasNode(e.target)) graph.setEdge(e.source, e.target)

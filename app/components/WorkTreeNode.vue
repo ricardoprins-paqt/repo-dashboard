@@ -34,7 +34,7 @@ const external = computed(() => node.value.url !== null)
   >
     <Handle
       type="target"
-      :position="Position.Left"
+      :position="Position.Top"
       class="work-handle"
     />
     <component
@@ -81,7 +81,7 @@ const external = computed(() => node.value.url !== null)
     </component>
     <Handle
       type="source"
-      :position="Position.Right"
+      :position="Position.Bottom"
       class="work-handle"
     />
   </div>

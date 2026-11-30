@@ -103,7 +103,7 @@ const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b,
   return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, ...(roots.length > 1 ? { children: roots } : {}) }
 }))
 const treeEntries = computed(() => boardTree.value.flatMap(b => [b, ...(b.children ?? [])]))
-const treeItems = computed(() => boardTree.value.map(b => ({ id: b.id, label: b.label, slot: b.slot, icon: 'i-lucide-network', ...(b.children ? { children: b.children.map(c => ({ id: c.id, label: c.label, slot: c.slot, icon: 'i-lucide-git-branch' })) } : {}) })))
+const treeItems = computed(() => boardTree.value.map(b => ({ id: b.id, label: b.label, slot: b.slot, ...(b.children ? { children: b.children.map(c => ({ id: c.id, label: c.label, slot: c.slot })) } : {}) })))
 
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
@@ -201,7 +201,7 @@ const shown = computed(() => (view.value === 'all'
 
 const nodes = ref<Node<WorkNode | LayoutGroup>[]>([])
 const edges = ref<Edge[]>([])
-const { fitView, onNodesInitialized, getNodes } = useVueFlow()
+const { fitView, onNodesInitialized, getNodes, onNodesChange } = useVueFlow()
 
 // "Not for me" and the followed repos are kept by the server, the same on every device.
 const actionError = ref<string | null>(null)
@@ -215,6 +215,20 @@ async function post(url: string, body: Record<string, unknown>) {
     actionError.value = (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? (e as Error).message
   }
 }
+provide('workTreeTopics', computed(() => (graph.value.groups ?? []).map(g => ({ id: g.id, title: g.title }))))
+/** Attaches an item ("I-12") or a PR ("org/repo#3") to a topic: it is added to the topic's list in the data file. */
+provide('workTreeAttach', async (ref: string, topic: string) => {
+  const groups = (graph.value.groups ?? []).map(g => ({ ...g }))
+  const group = groups.find(g => g.id === topic)
+  if (!group) return
+  if (ref.startsWith('I-')) group.items = [...(group.items ?? []), Number(ref.slice(2))]
+  else group.prs = [...(group.prs ?? []), ref]
+  await post('/api/work-tree/groups', { groups })
+})
+provide('workTreeAnswer', async (id: number, answer: string) => {
+  await post('/api/inbox', { action: 'answer', id, answer })
+  return actionError.value === null
+})
 provide('workTreeHide', (n: WorkNode) => void post('/api/work-tree/hide', { id: n.id, stamp: n.hideStamp, kind: n.status === 'repo' ? 'repo' : n.kind, title: n.title, url: n.url, route: n.route }))
 const showAgain = (id: string) => post('/api/work-tree/unhide', { id })
 const settingsOpen = ref(false)
@@ -337,6 +351,12 @@ function settle() {
   }
 }
 onNodesInitialized(settle)
+// A node that grows or shrinks later (an item opened on it) pushes its children away instead of overlapping them.
+onNodesChange((changes) => {
+  if (!changes.some(c => c.type === 'dimensions')) return
+  rounds = 0
+  void nextTick(() => setTimeout(settle, 60))
+})
 // After a new layout the nodes keep their size; check once more that nothing changed, then fit.
 watch(measured, () => nextTick(() => setTimeout(settle, 60)))
 
@@ -506,6 +526,9 @@ const LEGEND = [
               class="min-w-0 flex-1"
               size="sm"
               label="Boards"
+              expanded-icon=""
+              collapsed-icon=""
+              leaf-icon=""
               data-testid="work-tree-boards"
               :items="treeItems"
               :value="view"

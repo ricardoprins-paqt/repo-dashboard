@@ -16,12 +16,18 @@ const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 
   group: { label: 'Topic', color: undefined },
   item: { label: 'Decision', color: 'warning' },
 }
-const ITEM_LABEL = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', fyi: 'FYI' } as const
 const ROWS_SHOWN = 3
 
 const NuxtLink = resolveComponent('NuxtLink')
 const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
 const hide = inject<(node: WorkNode) => void>('workTreeHide', () => {})
+const topics = inject<Ref<Array<{ id: string, title: string }>>>('workTreeTopics', ref([]))
+const attach = inject<(ref: string, topic: string) => void>('workTreeAttach', () => {})
+function onAttach(event: Event) {
+  const select = event.target as HTMLSelectElement
+  if (node.value.attach && select.value) attach(node.value.attach, select.value)
+  select.value = ''
+}
 const node = computed(() => props.data)
 const kind = computed(() => KIND[node.value.kind])
 /** The title opens the thing the node is about: the PR on GitHub, the item or task or card in the dashboard. */
@@ -147,6 +153,25 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       >
         Not for me
       </button>
+      <label
+        v-if="node.attach && topics.length"
+        class="work-attach nodrag nowheel"
+      >
+        <span class="work-node__meta">Not tied to any work. Attach to</span>
+        <select
+          class="work-attach__select"
+          @change="onAttach"
+        >
+          <option value="">
+            Choose a topic…
+          </option>
+          <option
+            v-for="t in topics"
+            :key="t.id"
+            :value="t.id"
+          >{{ t.title }}</option>
+        </select>
+      </label>
       <ul
         v-if="node.items.length"
         class="work-node__rows"
@@ -156,14 +181,10 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
           v-for="item in node.items.slice(0, ROWS_SHOWN)"
           :key="item.id"
         >
-          <NuxtLink
-            :to="item.route"
-            class="work-row"
-            :class="{ 'work-row--critical': item.critical }"
-            :title="item.title"
-          >
-            <strong>{{ item.critical ? 'Critical ' : '' }}{{ ITEM_LABEL[item.kind] }}:</strong> {{ item.title }}
-          </NuxtLink>
+          <WorkItemRow
+            :item="item"
+            :always="node.kind === 'item'"
+          />
         </li>
         <li
           v-if="node.items.length > ROWS_SHOWN"
@@ -307,6 +328,9 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 
 .work-link:hover { text-decoration-thickness: 2px; }
 
+.work-attach { display: flex; flex-direction: column; gap: 0.125rem; }
+.work-attach__select { box-sizing: border-box; inline-size: 100%; padding: 0.125rem 0.25rem; border: 1px solid var(--pds-color-border); border-radius: 0.25rem; background: var(--pds-color-surface); color: inherit; font-size: 0.75rem; }
+
 .work-node__fold {
   align-self: flex-start;
   padding: 0.125rem 0.625rem;
@@ -356,21 +380,6 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   padding: 0;
   list-style: none;
 }
-
-.work-row {
-  display: -webkit-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  color: inherit;
-  font-size: 0.75rem;
-  line-height: 1.3;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.work-row--critical { color: var(--pds-color-danger-text, var(--pds-color-foreground)); }
 
 /* What waits for Ricardo: a thick brand outline on every side, so it stands out from afar. */
 .work-node--waits {

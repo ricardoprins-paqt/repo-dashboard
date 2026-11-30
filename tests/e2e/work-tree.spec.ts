@@ -51,7 +51,9 @@ test('opens a PR on GitHub and an item on the inbox', async ({ page }) => {
   // The title is the first link of a node.
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/app/pull/2')
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('target', '_blank')
-  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link', { name: /Which widget size/ })).toHaveAttribute('href', '/inbox#I-10')
+  // An item is a row; opened, it links to the inbox.
+  await page.getByTestId('work-node-pr:acme/app#2').getByRole('button', { name: /Which widget size/ }).dispatchEvent('click')
+  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link', { name: 'Open I-10' })).toHaveAttribute('href', '/inbox#I-10')
 })
 
 test('keeps the zoom and position when the data changes', async ({ page }) => {
@@ -151,7 +153,8 @@ test('puts many leaves of one parent in a grid, folded to two rows until unfolde
 test('the links in a node can be clicked', async ({ page }) => {
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
-  await page.getByTestId('work-node-pr:acme/app#1').getByRole('link', { name: /Review the base widgets/ }).click()
+  await page.getByTestId('work-node-pr:acme/app#1').getByRole('button', { name: /Review the base widgets/ }).dispatchEvent('click')
+  await page.getByTestId('work-node-pr:acme/app#1').getByRole('link', { name: 'Open I-11' }).click()
   await expect(page).toHaveURL(/\/inbox#I-11$/)
 })
 
@@ -326,4 +329,42 @@ test('shows the boards, draft and ready PRs apart, and edits the topics and proj
   await panel.getByRole('textbox').fill('[]')
   await panel.getByRole('button', { name: 'Save' }).click()
   await expect.poll(() => posts.at(-1)).toEqual({ groups: [] })
+})
+
+test('answers an item on its node and attaches an untied one to a topic', async ({ page }) => {
+  const posts: Array<{ url: string, body: Record<string, unknown> }> = []
+  const lead = { ...fixtureNode('repo:card:1:acme/app'), id: 'group:decisions:t', board: 'decisions', kind: 'group' as const, title: 'A topic' }
+  const decision = {
+    ...fixtureNode('pr:acme/api#3'), id: 'item:5@decisions', board: 'decisions', kind: 'item' as const, title: 'Which size?', waitsForYou: true, attach: 'I-5', draft: null, links: [],
+    items: [{ id: 5, kind: 'decision' as const, title: 'Which size?', critical: false, body: 'Small or large.', options: ['Small', 'Large'], route: '/inbox#I-5' }],
+  }
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      boards: [{ id: 'decisions', title: 'Decisions for you', hint: '', prs: 1, waiting: 1 }],
+      groups: [{ id: 'topic-a', boards: ['x'], title: 'Topic A' }],
+      nodes: [lead, decision],
+      edges: [{ id: 'e', source: lead.id, target: decision.id, kind: 'structure' }],
+    },
+  }))
+  await page.route('**/api/inbox', (route) => {
+    posts.push({ url: '/api/inbox', body: route.request().postDataJSON() as Record<string, unknown> })
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.route('**/api/work-tree/groups', (route) => {
+    posts.push({ url: '/api/work-tree/groups', body: route.request().postDataJSON() as Record<string, unknown> })
+    return route.fulfill({ json: { groups: [] } })
+  })
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const node = page.getByTestId('work-node-item:5@decisions')
+  await expect(node).toContainText('Small or large.')
+  await node.getByRole('button', { name: 'Large' }).click()
+  await expect.poll(() => posts[0]).toEqual({ url: '/api/inbox', body: { action: 'answer', id: 5, answer: 'Large' } })
+  await node.getByLabel('Your answer to: Which size?').fill('Medium')
+  await node.getByRole('button', { name: 'Send' }).click()
+  await expect.poll(() => posts[1]?.body).toEqual({ action: 'answer', id: 5, answer: 'Medium' })
+
+  await node.getByRole('combobox').selectOption('topic-a')
+  await expect.poll(() => posts.at(-1)).toMatchObject({ url: '/api/work-tree/groups', body: { groups: [{ id: 'topic-a', items: [5] }] } })
 })

@@ -89,7 +89,6 @@ export function workRank(info: Pick<WorkPrInfo, 'title' | 'head'> | undefined): 
 }
 
 const isGroup = (n: WorkNode) => n.kind === 'card' || n.kind === 'repo'
-const itemKind = (item: InboxItem): WorkNodeItem['kind'] => item.kind
 const toRow = itemRow
 
 /**

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox'
 import type { WorkGroupDef, WorkPrInfo } from '../../shared/types/work-tree'
-import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, MINE_BOARD, OTHERS_BOARD, reliesOn, repoHitKey } from '../../server/lib/work-boards'
-import { cleanGroups, DECISIONS_BOARD, DEFAULT_GROUPS, GROUP_BOARDS } from '../../server/lib/work-groups'
+import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, MINE_BOARD, OTHERS_BOARD, reliesOn, repoHitKey } from '../../server/lib/work-boards'
+import { cleanGroups, DECISIONS_BOARD, DEFAULT_GROUPS, GROUP_BOARDS, UNTIED_BOARD } from '../../server/lib/work-groups'
 
 function pr(repo: string, number: number, partial: Partial<WorkPrInfo> = {}): WorkPrInfo {
   return {
@@ -204,5 +204,28 @@ describe('the data file of topics and projects', () => {
     expect(() => cleanGroups([{ id: 'a', boards: ['x'], title: 'A' }, { id: 'a', boards: ['x'], title: 'B' }])).toThrow(/twice/)
     expect(() => cleanGroups([{ id: 'a', boards: ['x'], title: 'A', docs: [{ label: 'x', url: 'javascript:1' }] }])).toThrow(/docs/)
     expect(cleanGroups([{ id: 'a', boards: ['x'], title: ' A ', repos: ['o/r'], cards: [3] }])[0]).toMatchObject({ title: 'A', repos: ['o/r'], cards: [3] })
+  })
+})
+
+describe('what is tied to no work', () => {
+  it('lists open items no topic lists and no PR on a board belongs to, and open PRs on no board, each with what to attach', () => {
+    const tiedPr = pr('acme/app', 1)
+    const loosePr = pr('acme/other', 2)
+    const free = item({ title: 'Free', body: 'Why', options: ['A', 'B'] })
+    const listed = item({ title: 'Listed' })
+    const onBoard = item({ title: 'On a board', anchors: [{ type: 'pr', url: tiedPr.url }] })
+    const viaTask = item({ title: 'Task has a PR on a board' })
+    const fyi = item({ kind: 'fyi' })
+    const tasks = [task(1, { items: [free, listed, fyi] }), task(2, { pr_url: tiedPr.url, items: [viaTask] }), task(3, { items: [onBoard] })]
+    const groups: WorkGroupDef[] = [{ id: 't', boards: ['x'], title: 'T', items: [listed.id] }]
+    const { nodes, edges } = buildUntiedBoard(UNTIED_BOARD, tasks, groups, prs(tiedPr, loosePr), new Set([tiedPr.key]), [tiedPr.key, loosePr.key])
+    expect(nodes.filter(n => n.kind === 'item').map(n => n.attach)).toEqual([`I-${free.id}`])
+    expect(nodes.find(n => n.kind === 'item')!.items).toMatchObject([{ id: free.id, options: ['A', 'B'], body: 'Why' }])
+    expect(nodes.filter(n => n.kind === 'pr').map(n => n.attach)).toEqual([loosePr.key])
+    expect(edges).toHaveLength(2)
+  })
+
+  it('has no leads when there is nothing', () => {
+    expect(buildUntiedBoard(UNTIED_BOARD, [], [], new Map(), new Set(), [])).toEqual({ nodes: [], edges: [] })
   })
 })

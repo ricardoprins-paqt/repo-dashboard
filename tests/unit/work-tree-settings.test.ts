@@ -9,7 +9,7 @@ const entry = (id: string) => ({ id, stamp: 'OPEN|false', kind: 'pr' as const, t
 
 describe('the work tree settings file', () => {
   it('starts with the followed repos temp-maintenance-crew and architecture and nothing hidden', () => {
-    expect(readSettings(file())).toEqual({ followedRepos: ['paqtcom/temp-maintenance-crew', 'paqtcom/architecture'], hidden: {}, relations: [], groups: expect.any(Array) })
+    expect(readSettings(file())).toEqual({ followedRepos: ['paqtcom/temp-maintenance-crew', 'paqtcom/architecture'], hidden: {}, relations: [], groups: expect.any(Array), inboxGroups: expect.any(Array) })
     expect(DEFAULT_FOLLOWED_REPOS).toHaveLength(2)
   })
 

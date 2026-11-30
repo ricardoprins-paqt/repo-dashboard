@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type { InboxOverview, InboxTask, ItemKind, TaskStatus } from '#shared/types/inbox'
+import type { TableColumn, TableRow } from '@paqtdesign/core/components/table'
+import type { InboxItem, InboxOverview, InboxTask, ItemKind, TaskStatus } from '#shared/types/inbox'
+import type { InboxGroup } from '#shared/types/inbox-groups'
 
 useHead({ title: 'Inbox · Repo Dashboard' })
 
@@ -72,55 +74,60 @@ const waitingLine = computed(() => {
   return `Sessions ${n.slice(0, -1).join(', ')} and ${n.at(-1)} are waiting for you in their chat`
 })
 
-// Focus: the default view shows the items of focused cards (Ricardo's /focus page) and critical items; items of parked cards and
-// items on no card are folded under "Not now". FYIs are in the daily summary (/summary), not here.
+// The open items that wait for Ricardo, per group (the grouping is data, kept next to the work tree's). Status notes (fyi) are gone.
+const { data: groupData } = await useFetch<{ groups: InboxGroup[] }>('/api/inbox-groups')
+const sections = computed(() => groupInbox(allNeedsYou.value, groupData.value?.groups ?? []))
+const needsCount = computed(() => sections.value.reduce((n, s) => n + s.entries.length, 0))
 const cards = computed(() => data.value?.cards ?? [])
-const focusSplit = computed(() => splitByFocus(allNeedsYou.value, cards.value))
-const hiddenFyis = computed(() => allNeedsYou.value.filter(({ item }) => hiddenAsFyi(item)).length)
-const hasFocusedCards = computed(() => cards.value.some(c => c.status === 'focused'))
-const notNowOpen = ref(false)
 const cardTitle = (id: number | null | undefined) => (id == null ? null : cards.value.find(c => c.id === id)?.title ?? null)
+const snoozed = computed(() => tasks.value.flatMap(t => t.items).filter(i => i.status === 'snoozed' && i.snooze_until && Date.parse(i.snooze_until) > Date.now()).length)
 
-// Filters (which kinds) and sorting for "Needs you", remembered in this browser. FYIs have no button: they are not shown here.
-const KINDS = INBOX_KINDS.filter(k => k.kind !== 'fyi')
-const PREFS_KEY = 'repo-dashboard:inbox'
-const shownKinds = ref<Set<ItemKind>>(new Set(INBOX_KINDS.map(k => k.kind)))
-const sort = ref<InboxSort>('kind')
-const sortValue = computed<string>({
-  get: () => sort.value,
-  set: value => (sort.value = INBOX_SORTS.find(s => s.value === value)?.value ?? 'kind'),
-})
+// Folded sections are remembered in this browser; all start open.
+const FOLD_KEY = 'repo-dashboard:inbox-folded'
+const folded = ref<Set<string>>(new Set())
 onMounted(() => {
   try {
-    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as { kinds?: ItemKind[], sort?: InboxSort }
-    if (Array.isArray(saved.kinds)) shownKinds.value = new Set(saved.kinds.filter(k => INBOX_KINDS.some(x => x.kind === k)))
-    if (saved.sort && INBOX_SORTS.some(s => s.value === saved.sort)) sort.value = saved.sort
+    const saved = JSON.parse(localStorage.getItem(FOLD_KEY) ?? '[]') as unknown
+    if (Array.isArray(saved)) folded.value = new Set(saved.filter((x): x is string => typeof x === 'string'))
   }
   catch {
-    // Storage can be blocked; the defaults are fine.
+    // Storage can be blocked; every section starts open then.
   }
 })
-watch([shownKinds, sort], () => {
+function setOpen(id: string, open: boolean) {
+  const next = new Set(folded.value)
+  if (open) next.delete(id)
+  else next.add(id)
+  folded.value = next
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ kinds: [...shownKinds.value], sort: sort.value }))
+    localStorage.setItem(FOLD_KEY, JSON.stringify([...next]))
   }
   catch {
     // Not remembered this time.
   }
-}, { deep: true })
-// Click: only this kind (again: all). Cmd/ctrl-click: add or remove it.
-function clickKind(kind: ItemKind, event: MouseEvent) {
-  const next = nextKinds(shownKinds.value, kind, event.metaKey || event.ctrlKey, KINDS.map(k => k.kind))
-  next.add('fyi') // a critical FYI (something broken) always stays visible
-  shownKinds.value = next
 }
-const allShown = computed(() => KINDS.every(k => shownKinds.value.has(k.kind)))
-const visible = computed(() => [...focusSplit.value.now, ...focusSplit.value.notNow])
-const kindCount = (kind: ItemKind) => visible.value.filter(({ item }) => item.kind === kind).length
-const needsYou = computed(() => needsYouList(focusSplit.value.now, shownKinds.value, sort.value))
-const notNow = computed(() => needsYouList(focusSplit.value.notNow, shownKinds.value, sort.value))
-const hiddenCount = computed(() => visible.value.length - needsYou.value.length - notNow.value.length)
-const snoozed = computed(() => tasks.value.flatMap(t => t.items).filter(i => i.status === 'snoozed' && i.snooze_until && Date.parse(i.snooze_until) > Date.now()).length)
+
+// The table of a section: one row per item, sortable per column; the answer opens the item in a slideover.
+const COLUMNS: TableColumn[] = [
+  { id: 'id', accessorKey: 'id', header: 'Item', enableSorting: true },
+  { id: 'kind', accessorFn: (row: TableRow) => `${row.critical ? 0 : 1}${row.kind}`, header: 'Kind', enableSorting: true },
+  { id: 'title', accessorKey: 'title', header: 'Title', enableSorting: true },
+  { id: 'task', accessorKey: 'task', header: 'Task', enableSorting: true },
+  { id: 'age', accessorKey: 'created', header: 'Age', enableSorting: true },
+  { id: 'answer', accessorFn: () => '', header: '', meta: { headerLabel: 'Answer' } },
+]
+const KIND_LABEL: Record<ItemKind, string> = { decision: 'Decision', question: 'Question', conflict: 'Conflict', review: 'Review', fyi: 'FYI' }
+const rowsOf = (entries: InboxEntry[]) => entries.map(({ item, task }) => ({ id: item.id, kind: item.kind, critical: item.severity === 'critical', title: item.title, task: task.id, session: task.session, created: item.created }))
+const selected = ref<InboxEntry | null>(null)
+const detailOpen = ref(false)
+function openItem(id: number) {
+  selected.value = allNeedsYou.value.find(e => e.item.id === id) ?? null
+  detailOpen.value = selected.value !== null
+}
+async function answerSelected(item: InboxItem, answer: string, backlog: boolean) {
+  await act({ action: 'answer', id: item.id, answer, backlog })
+  if (!actionError.value) detailOpen.value = false
+}
 
 // Links to a card (/inbox#I-374, from item text, handoffs, other pages): after the data is there, scroll it into view below
 // the sticky header (.inbox-anchor), highlight it for a moment, and say why when it has no card on the page.
@@ -145,18 +152,15 @@ async function goToItem(hash: string) {
   }
   const id = itemFromHash(hash)
   if (id === null || !data.value) return
-  let found = locateItem(tasks.value, id, shownKinds.value)
-  if (found.place === 'filtered') {
-    shownKinds.value = new Set([...shownKinds.value, found.item.kind])
-    found = { ...found, place: 'shown' }
+  const section = sections.value.find(sec => sec.entries.some(e => e.item.id === id))
+  if (!section) {
+    anchorNotice.value = `I-${id} does not wait for you (any more): it was answered, closed or snoozed.`
+    return
   }
-  anchorNotice.value = placeNotice(id, found)
-  if (found.place !== 'shown') return
-  if (focusSplit.value.notNow.some(e => e.item.id === id)) notNowOpen.value = true
+  anchorNotice.value = null
+  setOpen(section.group.id, true)
   await nextTick()
-  const card = document.getElementById(`I-${id}`)
-  if (!card) return
-  flashCard(card)
+  openItem(id)
 }
 function onHashChange() {
   void goToItem(window.location.hash)
@@ -226,7 +230,7 @@ function sessionTitle(s: SessionTile) {
       @select="checkNow"
     >
       <template #subtitle>
-        {{ focusSplit.now.length }} need you now · {{ focusSplit.notNow.length }} not now · {{ openTasks.length }} open tasks<template v-if="snoozed">
+        {{ needsCount }} need you · {{ openTasks.length }} open tasks<template v-if="snoozed">
           · {{ snoozed }} snoozed
         </template>
       </template>
@@ -303,45 +307,14 @@ function sessionTitle(s: SessionTile) {
 
       <section
         aria-labelledby="needs-heading"
-        class="flex flex-col gap-4"
+        class="flex flex-col gap-6"
       >
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h2
-            id="needs-heading"
-            class="section-title"
-          >
-            Needs you
-          </h2>
-          <div class="w-56">
-            <PDSSelect
-              v-model="sortValue"
-              :items="INBOX_SORTS"
-              aria-label="Sort the items that need you"
-            />
-          </div>
-        </div>
-        <div
-          class="flex flex-wrap gap-2"
-          role="group"
-          aria-label="Show these kinds"
+        <h2
+          id="needs-heading"
+          class="section-title"
         >
-          <PDSButton
-            v-for="k in KINDS"
-            :key="k.kind"
-            size="sm"
-            :appearance="shownKinds.has(k.kind) ? undefined : 'outlined'"
-            :color="shownKinds.has(k.kind) ? 'brand' : undefined"
-            @click="(event: MouseEvent) => clickKind(k.kind, event)"
-          >
-            {{ k.label }} ({{ kindCount(k.kind) }})<span
-              v-if="!shownKinds.has(k.kind)"
-              class="sr-only"
-            > (hidden)</span>
-          </PDSButton>
-          <span class="self-center text-xs text-foreground-muted">
-            {{ allShown ? 'Click a type to see only that one; ⌘/Ctrl-click to add another' : 'Click it again for all types · ⌘/Ctrl-click to add or remove one' }}
-          </span>
-        </div>
+          Needs you <span class="font-normal text-foreground-muted">({{ needsCount }})</span>
+        </h2>
         <PDSCallout
           v-if="waitingLine"
           appearance="subtle"
@@ -372,85 +345,102 @@ function sessionTitle(s: SessionTile) {
         >
           {{ anchorNotice }}
         </p>
-        <p class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-foreground-muted">
-          <span>Showing the items of your <NuxtLink
-            to="/focus"
-            class="underline"
-          >focused cards</NuxtLink> and anything critical.</span>
-          <NuxtLink
-            to="/summary"
-            class="underline"
-          >FYIs are in the daily summary<template v-if="hiddenFyis"> ({{ hiddenFyis }} not in it yet)</template></NuxtLink>
-        </p>
         <p
-          v-if="!hasFocusedCards"
+          v-if="!sections.length"
           class="text-sm text-foreground-muted"
         >
-          You have no focused cards yet, so only critical items show here and the rest is under "Not now". Add what you work on now on the <NuxtLink
-            to="/focus"
-            class="underline"
-          >Focus page</NuxtLink>.
+          Nothing waits for you.
         </p>
-        <p
-          v-if="!needsYou.length"
-          class="text-sm text-foreground-muted"
+        <section
+          v-for="sec in sections"
+          :id="`group-${sec.group.id}`"
+          :key="sec.group.id"
+          class="flex flex-col gap-2"
+          :aria-labelledby="`group-${sec.group.id}-heading`"
+          :data-testid="`inbox-group-${sec.group.id}`"
         >
-          {{ hiddenCount ? `Nothing to show here: ${hiddenCount} hidden by the filters above.` : 'Nothing for your focused cards right now.' }}
-        </p>
-        <p
-          v-if="needsYou.length && hiddenCount"
-          class="text-xs text-foreground-muted"
-        >
-          {{ hiddenCount }} hidden by the filters above.
-        </p>
-        <ul
-          v-if="needsYou.length"
-          class="grid grid-cols-1 gap-3 lg:grid-cols-2"
-        >
-          <li
-            v-for="{ item, task } in needsYou"
-            :key="item.id"
+          <PDSCollapsible
+            :open="!folded.has(sec.group.id)"
+            @update:open="(open: boolean) => setOpen(sec.group.id, open)"
           >
-            <InboxItemCard
-              :item="item"
-              :task="task"
-              :busy="busy"
-              :can-backlog="canBacklog(task)"
-              :card-title="cardTitle(item.card_id)"
-              @answer="(answer: string, backlog: boolean) => act({ action: 'answer', id: item.id, answer, backlog })"
-              @close="act({ action: 'close', id: item.id })"
-              @snooze="act({ action: 'snooze', id: item.id, until: tomorrow() })"
-            />
-          </li>
-        </ul>
-        <details
-          v-if="notNow.length"
-          :open="notNowOpen"
-          data-testid="not-now"
-          @toggle="(e: Event) => (notNowOpen = (e.target as HTMLDetailsElement).open)"
-        >
-          <summary class="cursor-pointer font-semibold">
-            Not now ({{ notNow.length }}) <span class="text-sm font-normal text-foreground-muted">· items of parked cards and items on no card; nothing is closed</span>
-          </summary>
-          <ul class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <li
-              v-for="{ item, task } in notNow"
-              :key="item.id"
+            <template #trigger>
+              <span class="flex flex-col items-start gap-0.5 text-left">
+                <span
+                  :id="`group-${sec.group.id}-heading`"
+                  class="font-semibold"
+                >{{ sec.group.title }} <span class="font-normal text-foreground-muted">({{ sec.entries.length }})</span></span>
+                <span
+                  v-if="sec.group.clear"
+                  class="text-sm font-normal text-foreground-muted"
+                >To clear: {{ sec.group.clear }}</span>
+              </span>
+            </template>
+            <PDSTable
+              size="sm"
+              :caption="sec.group.title"
+              :columns="COLUMNS"
+              :data="rowsOf(sec.entries)"
+              :get-row-id="(row: TableRow) => `I-${row.id}`"
             >
-              <InboxItemCard
-                :item="item"
-                :task="task"
-                :busy="busy"
-                :can-backlog="canBacklog(task)"
-                :card-title="cardTitle(item.card_id)"
-                @answer="(answer: string, backlog: boolean) => act({ action: 'answer', id: item.id, answer, backlog })"
-                @close="act({ action: 'close', id: item.id })"
-                @snooze="act({ action: 'snooze', id: item.id, until: tomorrow() })"
-              />
-            </li>
-          </ul>
-        </details>
+              <template #id-cell="{ row }">
+                <button
+                  type="button"
+                  class="font-mono text-sm underline"
+                  @click="openItem(Number(row.id))"
+                >
+                  I-{{ row.id }}
+                </button>
+              </template>
+              <template #kind-cell="{ row }">
+                <PDSBadge
+                  size="sm"
+                  :appearance="row.critical ? 'solid' : 'subtle'"
+                  :color="row.critical ? 'danger' : row.kind === 'conflict' ? 'danger' : row.kind === 'review' ? 'info' : 'warning'"
+                >
+                  {{ row.critical ? 'Critical ' : '' }}{{ KIND_LABEL[row.kind as ItemKind] }}
+                </PDSBadge>
+              </template>
+              <template #task-cell="{ row }">
+                <span class="whitespace-nowrap">
+                  <NuxtLink
+                    :to="`/inbox#task-${row.task}`"
+                    class="underline"
+                  >T-{{ row.task }}</NuxtLink><template v-if="row.session"> · session {{ row.session }}</template>
+                </span>
+              </template>
+              <template #age-cell="{ row }">
+                <RelativeTime :at="String(row.created)" />
+              </template>
+              <template #answer-cell="{ row }">
+                <PDSButton
+                  size="sm"
+                  appearance="outlined"
+                  @click="openItem(Number(row.id))"
+                >
+                  Answer<span class="sr-only"> I-{{ row.id }}</span>
+                </PDSButton>
+              </template>
+            </PDSTable>
+          </PDSCollapsible>
+        </section>
       </section>
+
+      <PDSSlideover
+        v-model:open="detailOpen"
+        data-testid="inbox-detail"
+      >
+        <InboxItemCard
+          v-if="selected"
+          :item="selected.item"
+          :task="selected.task"
+          :busy="busy"
+          :can-backlog="canBacklog(selected.task)"
+          :card-title="cardTitle(selected.item.card_id)"
+          @answer="(answer: string, backlog: boolean) => answerSelected(selected!.item, answer, backlog)"
+          @close="act({ action: 'close', id: selected.item.id }).then(() => (detailOpen = false))"
+          @snooze="act({ action: 'snooze', id: selected.item.id, until: tomorrow() }).then(() => (detailOpen = false))"
+        />
+      </PDSSlideover>
 
       <section
         aria-labelledby="tasks-heading"

@@ -2,7 +2,9 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { WorkGroupDef, WorkHidden } from '../../shared/types/work-tree.ts'
+import { cleanInboxGroups, DEFAULT_INBOX_GROUPS } from './inbox-groups.ts'
 import { cleanGroups, DEFAULT_GROUPS } from './work-groups.ts'
+import type { InboxGroup } from '../../shared/types/inbox-groups.ts'
 
 /**
  * What the work tree page remembers for Ricardo, the same on every device: the repos whose colleague PRs always show, and what he
@@ -30,6 +32,8 @@ export interface StoredSettings {
   relations: PrRelation[]
   /** Topics, projects and features the boards are built from; the starting list until the file has its own. */
   groups: WorkGroupDef[]
+  /** How the inbox page groups the open items. */
+  inboxGroups: InboxGroup[]
 }
 
 export function settingsPath(): string {
@@ -72,6 +76,17 @@ function cleanGroupsLoose(value: unknown[]): WorkGroupDef[] {
   })
 }
 
+function cleanInboxGroupsLoose(value: unknown[]): InboxGroup[] {
+  return value.flatMap((g) => {
+    try {
+      return cleanInboxGroups([g])
+    }
+    catch {
+      return []
+    }
+  })
+}
+
 export function readSettings(file = settingsPath()): StoredSettings {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf-8')) as Partial<StoredSettings>
@@ -80,11 +95,12 @@ export function readSettings(file = settingsPath()): StoredSettings {
       hidden: raw.hidden && typeof raw.hidden === 'object' ? raw.hidden : {},
       relations: cleanRelations(raw.relations),
       groups: Array.isArray(raw.groups) ? cleanGroupsLoose(raw.groups) : DEFAULT_GROUPS,
+      inboxGroups: Array.isArray(raw.inboxGroups) ? cleanInboxGroupsLoose(raw.inboxGroups) : DEFAULT_INBOX_GROUPS,
     }
   }
   catch {
     // No file yet, or one that cannot be read: the defaults, and the next change writes a fresh file.
-    return { followedRepos: [...DEFAULT_FOLLOWED_REPOS], hidden: {}, relations: [], groups: DEFAULT_GROUPS }
+    return { followedRepos: [...DEFAULT_FOLLOWED_REPOS], hidden: {}, relations: [], groups: DEFAULT_GROUPS, inboxGroups: DEFAULT_INBOX_GROUPS }
   }
 }
 
@@ -104,6 +120,12 @@ export function setFollowedRepos(repos: unknown, file = settingsPath()): StoredS
 
 export function setGroups(groups: unknown, file = settingsPath()): StoredSettings {
   const settings = { ...readSettings(file), groups: cleanGroups(groups) }
+  writeSettings(settings, file)
+  return settings
+}
+
+export function setInboxGroups(groups: unknown, file = settingsPath()): StoredSettings {
+  const settings = { ...readSettings(file), inboxGroups: cleanInboxGroups(groups) }
   writeSettings(settings, file)
   return settings
 }

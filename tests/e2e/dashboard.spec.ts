@@ -168,3 +168,57 @@ test('serves the page shell from the server before hydration', async ({ request 
   expect(html).toContain('Repo dashboard')
   expect(html).toContain('aria-label="Loading repositories"')
 })
+
+test('the inbox groups the open items in foldable tables and opens an item to answer it', async ({ page }) => {
+  const item = (id: number, taskId: number, partial: Record<string, unknown> = {}) => ({
+    id, task_id: taskId, kind: 'decision', severity: 'normal', title: `Item ${id}`, body: `Body ${id}`, options: ['Yes', 'No'], anchors: [], status: 'open', answer: null, answered_at: null, backlog: false,
+    delivered_at: null, delivered_to: null, snooze_until: null, note: null, source: 'cli', needs_you: true, created: '2026-11-20T08:00:00Z', updated: '2026-11-20T08:00:00Z', ...partial,
+  })
+  const task = (id: number, items: unknown[]) => ({ id, title: `Task ${id}`, asked: '', status: 'waiting', session: id, conversation: null, repo: null, branch: null, pr_url: null, links: [], handoff: '', next: '', short: '', source: 'hook', needs_you: items.length, created: '2026-11-19T08:00:00Z', updated: '2026-11-20T08:00:00Z', summarized_at: null, closed_note: null, items, attachments: [] })
+  const posts: Array<Record<string, unknown>> = []
+  await page.route('**/api/inbox', async (route) => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON() as Record<string, unknown>)
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fulfill({
+      json: {
+        available: true,
+        tasks: [task(1, [item(10, 1, { severity: 'critical' }), item(11, 1), item(12, 1, { kind: 'fyi' })]), task(2, [item(20, 2)])],
+        sessions: [], pins: [], reserved: [], cards: [], generatedAt: '2026-11-30T09:00:00Z',
+      },
+    })
+  })
+  await page.route('**/api/inbox-groups', route => route.fulfill({ json: { groups: [{ id: 'g1', title: 'First group', clear: 'Answer both.', byTask: [1], byItem: [] }] } }))
+  await page.goto('/inbox')
+  const group = page.getByTestId('inbox-group-g1')
+  await expect(group).toContainText('First group (2)')
+  await expect(group).toContainText('To clear: Answer both.')
+  await expect(group).toContainText('I-10')
+  await expect(group).toContainText('Critical Decision')
+  await expect(group).not.toContainText('I-12')
+  // What no group claims is under "Other".
+  await expect(page.getByTestId('inbox-group-other')).toContainText('I-20')
+
+  // The answer form opens in a slideover; the answer goes to the same endpoint as before.
+  await group.getByRole('button', { name: /Answer I-11/ }).click()
+  const detail = page.getByTestId('inbox-detail')
+  await expect(detail.getByText('Body 11')).toBeVisible()
+  await detail.getByRole('button', { name: 'Yes' }).click()
+  await expect.poll(() => posts[0]).toMatchObject({ action: 'answer', id: 11, answer: 'Yes' })
+})
+
+test('a link to /inbox#I-n opens that item', async ({ page }) => {
+  await page.route('**/api/inbox', route => route.fulfill({
+    json: {
+      available: true,
+      tasks: [{ id: 1, title: 'T', asked: '', status: 'waiting', session: 1, conversation: null, repo: null, branch: null, pr_url: null, links: [], handoff: '', next: '', short: '', source: 'hook', needs_you: 1, created: '2026-11-19T08:00:00Z', updated: '2026-11-20T08:00:00Z', summarized_at: null, closed_note: null, attachments: [], items: [{ id: 7, task_id: 1, kind: 'question', severity: 'normal', title: 'Seven?', body: 'The seventh', options: [], anchors: [], status: 'open', answer: null, answered_at: null, backlog: false, delivered_at: null, delivered_to: null, snooze_until: null, note: null, source: 'cli', needs_you: true, created: '2026-11-20T08:00:00Z', updated: '2026-11-20T08:00:00Z' }] }],
+      sessions: [], pins: [], reserved: [], cards: [], generatedAt: '2026-11-30T09:00:00Z',
+    },
+  }))
+  await page.route('**/api/inbox-groups', route => route.fulfill({ json: { groups: [] } }))
+  await page.goto('/inbox#I-7')
+  await expect(page.getByTestId('inbox-detail').getByText('The seventh')).toBeVisible()
+  await page.goto('/inbox#I-99')
+  await expect(page.getByTestId('anchor-notice')).toContainText('I-99 does not wait for you')
+})

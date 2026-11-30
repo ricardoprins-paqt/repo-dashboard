@@ -1,0 +1,37 @@
+import type { InboxOverview } from '#shared/types/inbox'
+import type { CardsResponse } from '#shared/types/focus'
+import type { WorkPrInfo, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
+import { fetchViewer } from '../lib/github'
+import { buildWorkTree, taskPrKeys } from '../lib/work-tree'
+import { fetchPrs, fetchStackParents } from '../lib/work-tree-prs'
+
+/**
+ * `GET /api/work-tree` (`?scope=all` for every open task, default `active`): Ricardo's open work as a graph of cards, tasks, PRs
+ * and the items that wait for him, from the status service and GitHub. A child waits for its parent.
+ */
+export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
+  const scope: WorkScope = getQuery(event).scope === 'all' ? 'all' : 'active'
+  const generatedAt = new Date().toISOString()
+  try {
+    const [inbox, cards] = await Promise.all([
+      $fetch<InboxOverview>(`${inboxApi()}/api/inbox`, { timeout: 15000 }),
+      $fetch<{ cards: CardsResponse['cards'] }>(`${inboxApi()}/api/cards`, { timeout: 15000 }),
+    ])
+    const tasks = inbox.tasks ?? []
+    const keys = [...new Set(tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(taskPrKeys))]
+    let githubError: string | undefined
+    const prs = new Map<string, WorkPrInfo>()
+    try {
+      const viewer = await fetchViewer()
+      for (const [k, v] of await fetchPrs(keys, viewer)) prs.set(k, v)
+      for (const parent of await fetchStackParents(prs.values(), viewer)) prs.set(parent.key, parent)
+    }
+    catch (e) {
+      githubError = (e as Error).message
+    }
+    return { available: true, ...buildWorkTree({ tasks, cards: cards.cards ?? [], prs, scope }), scope, ...(githubError ? { githubError } : {}), generatedAt }
+  }
+  catch (e) {
+    return { available: false, error: `The status service does not answer (${(e as Error).message})`, nodes: [], edges: [], scope, generatedAt }
+  }
+})

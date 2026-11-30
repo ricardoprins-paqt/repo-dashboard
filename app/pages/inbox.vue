@@ -455,7 +455,9 @@ function sessionTitle(s: SessionTile) {
         <ul class="grid gap-3 lg:grid-cols-2">
           <li
             v-for="t in openTasks"
+            :id="`task-${t.id}`"
             :key="t.id"
+            class="inbox-anchor"
             :data-testid="`task-${t.id}`"
           >
             <PDSCard

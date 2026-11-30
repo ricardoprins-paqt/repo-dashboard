@@ -541,7 +541,7 @@ const LEGEND = [
                 :key="h.id"
                 class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm"
               >
-                <span class="text-xs uppercase text-foreground-muted">{{ h.kind }}</span>
+                <span class="text-xs text-foreground-muted">{{ h.kind }}</span>
                 <a
                   v-if="h.url"
                   :href="h.url"

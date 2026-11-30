@@ -74,12 +74,12 @@ function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
           class="hidden h-6 border-l border-border sm:block"
           aria-hidden="true"
         />
-        <div class="min-w-0">
-          <h1 class="text-lg font-semibold">
+        <div class="min-w-0 sm:flex-1">
+          <h1 class="truncate text-lg font-semibold">
             {{ title }}
           </h1>
           <p
-            class="text-xs text-foreground-muted"
+            class="truncate text-xs text-foreground-muted"
             aria-live="polite"
           >
             <slot name="subtitle" />
@@ -87,7 +87,7 @@ function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
         </div>
         <!-- Small screens: the pages get their own row that scrolls sideways, so the header stays two lines at most. -->
         <nav
-          class="order-last -mx-1 flex w-full items-center gap-x-6 overflow-x-auto px-1 sm:order-none sm:mx-0 sm:ml-auto sm:w-auto sm:px-0"
+          class="order-last -mx-1 flex w-full items-center gap-x-6 overflow-x-auto px-1 sm:order-none sm:mx-0 sm:w-auto sm:shrink-0 sm:overflow-visible sm:px-0"
           aria-label="Pages"
         >
           <NuxtLink
@@ -101,7 +101,7 @@ function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
             {{ page.label }}
           </NuxtLink>
         </nav>
-        <div class="ml-auto flex items-center gap-2 sm:ml-0">
+        <div class="ml-auto flex shrink-0 items-center gap-2 sm:ml-0">
           <!-- Client only: the stored theme and the menu's checked state are unknown to the server. -->
           <ClientOnly>
             <PDSSelect

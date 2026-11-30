@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { workTreeFixture } from '../fixtures/work-tree'
+import { fixtureNode, workTreeFixture } from '../fixtures/work-tree'
 
 /** Opens the menu of the header (the actions and settings of the page) and picks an entry. */
 async function openMenu(page: Page, name: RegExp) {
@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/work-tree**', route => route.fulfill({ json: workTreeFixture }))
 })
 
-test('shows the tree: what waits for Ricardo stands out, stacked PRs and blocked tasks are linked', async ({ page }) => {
+test('shows the tree: repos under the card, PRs in order, what waits for Ricardo stands out', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
 
@@ -22,18 +22,23 @@ test('shows the tree: what waits for Ricardo stands out, stacked PRs and blocked
   await expect(page.getByTestId('work-tree-summary')).toContainText('6 nodes in this view')
   await expect(page.getByTestId('work-tree-summary')).toContainText('2 wait for you')
   await expect(page.getByTestId('work-node-card:1')).toContainText('Focused')
-  await expect(page.getByTestId('work-node-card:1')).toContainText('1 task · 2 wait for you')
+  await expect(page.getByTestId('work-node-card:1')).toContainText('1 task · 3 PRs · 2 wait for you')
+  await expect(page.getByTestId('work-node-repo:card:1:acme/app')).toContainText('2 PRs · 2 wait for you')
   await expect(page.getByRole('link', { name: 'Work tree' }).first()).toBeVisible()
 
-  const decision = page.getByTestId('work-node-item:10')
-  await expect(decision).toContainText('Which widget size?')
-  await expect(decision).toContainText('Waits for you')
-  await expect(page.getByTestId('work-node-item:11')).toContainText('Critical')
-  await expect(page.getByTestId('work-node-task:1')).not.toContainText('Waits for you')
+  // Items are rows on the PR they are about, tasks are lines on it; neither is a node.
+  const stacked = page.getByTestId('work-node-pr:acme/app#2')
+  await expect(stacked).toContainText('Decision: Which widget size?')
+  await expect(stacked).toContainText('Waits for you')
+  await expect(stacked).toContainText('Session 4 · working')
+  await expect(page.getByTestId('work-node-pr:acme/app#1')).toContainText('Critical Review: Review the base widgets')
+  await expect(page.getByTestId('work-node-pr:acme/api#3')).not.toContainText('Waits for you')
 
-  // The edges: the task waits for the decision, and the stacked PR hangs under the PR it is stacked on.
-  await expect(page.locator('[data-id="item:10->task:1"]')).toHaveCount(1)
+  // The edges: card to repo to PR, the stacked PR under the PR it builds on, and the wait for a PR in another repo.
+  await expect(page.locator('[data-id="card:1->repo:card:1:acme/app"]')).toHaveCount(1)
+  await expect(page.locator('[data-id="repo:card:1:acme/app->pr:acme/app#1"]')).toHaveCount(1)
   await expect(page.locator('[data-id="pr:acme/app#1->pr:acme/app#2"]')).toHaveCount(1)
+  await expect(page.locator('[data-id="pr:acme/app#2->pr:acme/api#3"]')).toHaveCount(1)
 
   expect(errors).toEqual([])
   await page.screenshot({ path: test.info().outputPath('work-tree.png') })
@@ -46,7 +51,7 @@ test('opens a PR on GitHub and an item on the inbox', async ({ page }) => {
   // The title is the first link of a node.
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/app/pull/2')
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('target', '_blank')
-  await expect(page.getByTestId('work-node-item:10').getByRole('link').first()).toHaveAttribute('href', '/inbox#I-10')
+  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link', { name: /Which widget size/ })).toHaveAttribute('href', '/inbox#I-10')
 })
 
 test('keeps the zoom and position when the data changes', async ({ page }) => {
@@ -57,12 +62,12 @@ test('keeps the zoom and position when the data changes', async ({ page }) => {
   await page.locator('.vue-flow__controls-zoomin').click()
   await page.waitForTimeout(400)
   const before = await pane.getAttribute('style')
-  // The next answer has one more item that waits for Ricardo.
+  // The next answer has one more PR.
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
       ...workTreeFixture,
-      nodes: [...workTreeFixture.nodes, { ...workTreeFixture.nodes[1]!, id: 'item:12', title: 'A new question' }],
-      edges: [...workTreeFixture.edges, { id: 'card:1->item:12', source: 'card:1', target: 'item:12', kind: 'structure' }],
+      nodes: [...workTreeFixture.nodes, { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#4', title: 'A new PR' }],
+      edges: [...workTreeFixture.edges, { id: 'repo:card:1:acme/api->pr:acme/api#4', source: 'repo:card:1:acme/api', target: 'pr:acme/api#4', kind: 'structure' }],
     },
   }))
   await page.getByRole('button', { name: 'Refresh' }).click()
@@ -79,14 +84,14 @@ test('shows an error when the status service does not answer', async ({ page }) 
 
 test('has a view per card, remembers the choice and shows only that card\'s tree', async ({ page }) => {
   const second = [
-    { ...workTreeFixture.nodes[0]!, id: 'card:2', title: 'Another card', status: 'parked', muted: true, tasks: 1, waiting: 0 },
-    { ...workTreeFixture.nodes[2]!, id: 'task:2', title: 'Other task', route: '/inbox#task-2' },
+    { ...fixtureNode('card:1'), id: 'card:2', title: 'Another card', status: 'parked', muted: true, tasks: 0, prs: 0, waiting: 0 },
+    { ...fixtureNode('repo:card:1:acme/api'), id: 'repo:card:2:acme/other', title: 'other', prs: 0 },
   ]
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
       ...workTreeFixture,
       nodes: [...workTreeFixture.nodes, ...second],
-      edges: [...workTreeFixture.edges, { id: 'card:2->task:2', source: 'card:2', target: 'task:2', kind: 'structure' }],
+      edges: [...workTreeFixture.edges, { id: 'card:2->repo:card:2:acme/other', source: 'card:2', target: 'repo:card:2:acme/other', kind: 'structure' }],
     },
   }))
   await page.goto('/work-tree')
@@ -99,8 +104,8 @@ test('has a view per card, remembers the choice and shows only that card\'s tree
 
   await buttons.filter({ hasText: 'Another card' }).click()
   await expect(page.getByTestId('work-tree-summary')).toContainText('2 nodes in this view')
-  await expect(page.getByTestId('work-node-task:2')).toBeVisible()
-  await expect(page.getByTestId('work-node-task:1')).toHaveCount(0)
+  await expect(page.getByTestId('work-node-repo:card:2:acme/other')).toBeVisible()
+  await expect(page.getByTestId('work-node-pr:acme/app#2')).toHaveCount(0)
 
   await page.reload()
   await expect(buttons.filter({ hasText: 'Another card' })).toHaveAttribute('aria-pressed', 'true')
@@ -114,27 +119,26 @@ test('every node links to what it refers to', async ({ page }) => {
   const links = (id: string) => page.getByTestId(`work-node-${id}`).getByRole('group', { name: 'Links' }).getByRole('link')
   await expect(links('card:1')).toHaveText(['On the focus page', 'Plan ↗'])
   await expect(links('card:1').nth(1)).toHaveAttribute('href', 'https://example.com/plan')
-  await expect(links('item:10')).toHaveText(['I-10', 'T-1'])
-  await expect(links('item:10').first()).toHaveAttribute('href', '/inbox#I-10')
-  await expect(links('pr:acme/app#2')).toHaveText(['app #2 ↗', 'T-1'])
+  await expect(links('pr:acme/app#2')).toHaveText(['app #2 ↗'])
   await expect(links('pr:acme/app#2').first()).toHaveAttribute('target', '_blank')
+  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link', { name: /Session 4/ })).toHaveAttribute('href', '/inbox#task-1')
 })
 
 test('puts many leaves of one parent in a grid, folded to two rows until unfolded', async ({ page }) => {
   const prs = Array.from({ length: 12 }, (_, i) => ({
-    ...workTreeFixture.nodes[4]!, id: `pr:acme/app#${100 + i}`, title: `Leaf PR ${i}`, subtitle: `app #${100 + i}`, url: `https://github.com/acme/app/pull/${100 + i}`, links: [],
+    ...fixtureNode('pr:acme/api#3'), id: `pr:acme/app#${100 + i}`, title: `Leaf PR ${i}`, subtitle: `app #${100 + i}`, url: `https://github.com/acme/app/pull/${100 + i}`, links: [],
   }))
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
       ...workTreeFixture,
       nodes: [...workTreeFixture.nodes, ...prs],
-      edges: [...workTreeFixture.edges, ...prs.map(p => ({ id: `task:1->${p.id}`, source: 'task:1', target: p.id, kind: 'structure' }))],
+      edges: [...workTreeFixture.edges, ...prs.map(p => ({ id: `repo:card:1:acme/app->${p.id}`, source: 'repo:card:1:acme/app', target: p.id, kind: 'structure' }))],
     },
   }))
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
   const leaves = page.locator('[data-testid^="work-node-pr:acme/app#10"], [data-testid^="work-node-pr:acme/app#11"]')
-  const box = page.getByTestId('work-node-group:task:1')
+  const box = page.getByTestId('work-node-group:repo:card:1:acme/app')
   await expect(box).toContainText('12 pull requests')
   // Two rows of four are shown, the rest is folded away.
   await expect(leaves).toHaveCount(8)
@@ -147,35 +151,35 @@ test('puts many leaves of one parent in a grid, folded to two rows until unfolde
 test('the links in a node can be clicked', async ({ page }) => {
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
-  await page.getByTestId('work-node-item:10').getByRole('link', { name: 'T-1' }).click()
-  await expect(page).toHaveURL(/\/inbox#task-1$/)
+  await page.getByTestId('work-node-pr:acme/app#1').getByRole('link', { name: /Review the base widgets/ }).click()
+  await expect(page).toHaveURL(/\/inbox#I-11$/)
 })
 
 test('folds a parent with many branches to twelve, until unfolded', async ({ page }) => {
-  const tasks = Array.from({ length: 15 }, (_, i) => ({ ...workTreeFixture.nodes[2]!, id: `task:${100 + i}`, title: `Task ${i}`, route: `/inbox#task-${100 + i}`, since: `2026-11-${String(10 + i).padStart(2, '0')}T00:00:00Z` }))
-  const children = tasks.map((t, i) => ({ ...workTreeFixture.nodes[4]!, id: `pr:acme/app#${200 + i}`, title: `PR of task ${i}`, url: `https://github.com/acme/app/pull/${200 + i}`, links: [] }))
+  const repos = Array.from({ length: 15 }, (_, i) => ({ ...fixtureNode('repo:card:1:acme/api'), id: `repo:card:1:acme/r${100 + i}`, title: `Repo ${i}`, since: `2026-11-${String(10 + i).padStart(2, '0')}T00:00:00Z` }))
+  const children = repos.map((r, i) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/r${100 + i}#1`, title: `PR of repo ${i}`, url: `https://github.com/acme/r${100 + i}/pull/1`, links: [] }))
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
       ...workTreeFixture,
-      nodes: [workTreeFixture.nodes[0]!, ...tasks, ...children],
-      edges: [...tasks.map(t => ({ id: `card:1->${t.id}`, source: 'card:1', target: t.id, kind: 'structure' })), ...tasks.map((t, i) => ({ id: `${t.id}->${children[i]!.id}`, source: t.id, target: children[i]!.id, kind: 'structure' }))],
+      nodes: [fixtureNode('card:1'), ...repos, ...children],
+      edges: [...repos.map(r => ({ id: `card:1->${r.id}`, source: 'card:1', target: r.id, kind: 'structure' })), ...repos.map((r, i) => ({ id: `${r.id}->${children[i]!.id}`, source: r.id, target: children[i]!.id, kind: 'structure' }))],
     },
   }))
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
   const card = page.getByTestId('work-node-card:1')
-  const drawnTasks = page.locator('[data-testid^="work-node-task:1"]')
-  await expect(drawnTasks).toHaveCount(12)
+  const drawn = page.locator('[data-testid^="work-node-repo:card:1:acme/r1"]')
+  await expect(drawn).toHaveCount(12)
   await card.getByRole('button', { name: 'Show 3 more branches' }).click()
   await page.locator('.vue-flow__controls-fitview').click()
-  await expect(drawnTasks).toHaveCount(15)
+  await expect(drawn).toHaveCount(15)
   await card.getByRole('button', { name: 'Show fewer branches' }).click()
-  await expect(drawnTasks).toHaveCount(12)
+  await expect(drawn).toHaveCount(12)
 })
 
 test('says in the card views where the PRs of colleagues are, and shows the count on the Reviews button', async ({ page }) => {
-  const reviews = { ...workTreeFixture.nodes[0]!, id: 'reviews', title: 'Reviews for you', status: 'reviews', tasks: 0, prs: 2, waiting: 2, muted: false }
-  const colleaguePr = (n: number) => ({ ...workTreeFixture.nodes[4]!, id: `pr:acme/app#${300 + n}`, title: `Colleague PR ${n}`, waitsForYou: true, external: true, url: `https://github.com/acme/app/pull/${300 + n}`, links: [] })
+  const reviews = { ...fixtureNode('card:1'), id: 'reviews', title: 'Reviews for you', status: 'reviews', tasks: 0, prs: 2, waiting: 2, muted: false }
+  const colleaguePr = (n: number) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/app#${300 + n}`, title: `Colleague PR ${n}`, waitsForYou: true, external: true, url: `https://github.com/acme/app/pull/${300 + n}`, links: [] })
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
       ...workTreeFixture,

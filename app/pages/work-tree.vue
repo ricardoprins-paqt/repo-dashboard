@@ -16,7 +16,7 @@ useHead({ title: 'Work tree · Repo Dashboard' })
 
 /**
  * Everything Ricardo works on right now as a tree: his focus cards, their tasks, the PRs and the items that wait for him. A child
- * waits for its parent (a stacked PR under the PR below it, a task under the decision it waits for). It refreshes by itself and
+ * waits for its parent (a PR under the PR it builds on, in a repo). It refreshes by itself and
  * keeps the zoom and position he chose.
  */
 const POLL_MS = 45_000
@@ -43,7 +43,7 @@ onBeforeUnmount(() => clearInterval(timer))
 // Kinds differ by colour, width and line pattern, so they stay apart without colour. Nothing moves.
 const EDGE_STYLE: Record<WorkEdge['kind'], { stroke: string, width: number, dash?: string }> = {
   structure: { stroke: 'var(--pds-color-border-hover)', width: 1.5 },
-  waits: { stroke: 'var(--pds-color-brand)', width: 3 },
+  waits: { stroke: 'var(--pds-color-brand)', width: 2.5, dash: '8 5' },
   stacked: { stroke: 'var(--pds-color-info)', width: 2, dash: '10 5' },
   conflict: { stroke: 'var(--pds-color-danger)', width: 2, dash: '2 5' },
 }
@@ -70,7 +70,7 @@ onMounted(() => {
 interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean, hiddenCount?: number }
 const views = computed<ViewOption[]>(() => [
   ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
-  { id: 'all', label: 'All', tasks: graph.value.nodes.filter(n => n.kind === 'task').length, waiting: waiting.value, muted: false, reviews: false },
+  { id: 'all', label: 'All', tasks: new Set(graph.value.nodes.flatMap(n => n.sessions.map(t => t.id))).size, waiting: waiting.value, muted: false, reviews: false },
 ])
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
@@ -249,7 +249,7 @@ const statusDetail = computed(() => {
 
 const LEGEND = [
   { key: 'structure', label: 'belongs to' },
-  { key: 'waits', label: 'waits for (a decision, a question or a review)' },
+  { key: 'waits', label: 'waits for a PR in another repo' },
   { key: 'stacked', label: 'stacked on another PR' },
   { key: 'conflict', label: 'conflict between PRs' },
 ] as const

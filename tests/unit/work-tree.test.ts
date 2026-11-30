@@ -50,135 +50,6 @@ describe('PR keys', () => {
   })
 })
 
-describe('the work tree', () => {
-  it('puts tasks under their card in the cards order and the rest under "Not on a card"', () => {
-    const a = task(1, { items: [item({ kind: 'fyi', card_id: 7 })] })
-    const b = task(2)
-    const { nodes, edges } = buildWorkTree({
-      tasks: [b, a],
-      cards: [{ id: 8, title: 'Second', status: 'focused', position: 2, updated: '' }, { id: 7, title: 'First', status: 'focused', position: 1, updated: '' }],
-      prs: new Map(),
-    })
-    expect(ids(nodes).filter(i => i.startsWith('card:'))).toEqual(['card:7', 'card:8', 'card:none'])
-    expect(hasEdge(edges, 'card:7', 'task:1')).toBe(true)
-    expect(hasEdge(edges, 'card:none', 'task:2')).toBe(true)
-  })
-
-  it('leaves out done and dropped tasks, merged and closed PRs and answered items', () => {
-    const { nodes } = buildWorkTree({
-      tasks: [
-        task(1, { status: 'done' }),
-        task(2, { status: 'dropped' }),
-        task(3, { pr_url: url(30), links: [{ label: '', url: url(31) }], items: [item({ kind: 'decision', status: 'answered' }), item({ kind: 'question', needs_you: false })] }),
-      ],
-      cards: [],
-      prs: prs(pr(30, { state: 'MERGED' }), pr(31)),
-    })
-    expect(ids(nodes)).toEqual(['card:none', 'task:3', 'pr:acme/app#31'])
-  })
-
-  it('hangs a stacked PR under the PR it is stacked on, also when that PR is not ours', () => {
-    const { nodes, edges } = buildWorkTree({
-      tasks: [task(1, { pr_url: url(2) })],
-      cards: [],
-      prs: prs(pr(1, { head: 'feature/base', author: 'colleague' }), pr(2, { base: 'feature/base' })),
-    })
-    expect(hasEdge(edges, 'pr:acme/app#1', 'pr:acme/app#2')).toBe(true)
-    expect(edges.find(e => e.source === 'pr:acme/app#1')?.kind).toBe('stacked')
-    expect(nodes.find(x => x.id === 'pr:acme/app#1')?.external).toBe(true)
-  })
-
-  it('does not stack a PR on a normal base branch, and hangs the task under the base of a stack it owns', () => {
-    const { edges } = buildWorkTree({
-      tasks: [task(1, { pr_url: url(1), links: [{ label: '', url: url(2) }] })],
-      cards: [],
-      prs: prs(pr(1, { head: 'feature/a' }), pr(2, { head: 'feature/b', base: 'feature/a' })),
-    })
-    expect(hasEdge(edges, 'task:1', 'pr:acme/app#1')).toBe(true)
-    expect(hasEdge(edges, 'pr:acme/app#1', 'pr:acme/app#2')).toBe(true)
-    // The second PR reaches the task through the first one.
-    expect(hasEdge(edges, 'task:1', 'pr:acme/app#2')).toBe(false)
-  })
-
-  it('hangs a task under the decision or question it waits for, and marks it as waiting for Ricardo', () => {
-    const decision = item({ kind: 'decision', title: 'Which one?' })
-    const { nodes, edges } = buildWorkTree({ tasks: [task(1, { items: [decision] })], cards: [], prs: new Map() })
-    const d = nodes.find(x => x.id === `item:${decision.id}`)!
-    expect(d).toMatchObject({ kind: 'decision', waitsForYou: true, route: `/inbox#I-${decision.id}` })
-    expect(hasEdge(edges, 'card:none', d.id)).toBe(true)
-    expect(hasEdge(edges, d.id, 'task:1')).toBe(true)
-    expect(hasEdge(edges, 'card:none', 'task:1')).toBe(false)
-  })
-
-  it('hangs the PRs of a review under the review, and marks critical items', () => {
-    const review = item({ kind: 'review', severity: 'critical', anchors: [{ type: 'pr', url: url(5) }] })
-    const { nodes, edges } = buildWorkTree({ tasks: [task(1, { items: [review] })], cards: [], prs: prs(pr(5)) })
-    expect(hasEdge(edges, 'task:1', `item:${review.id}`)).toBe(true)
-    expect(hasEdge(edges, `item:${review.id}`, 'pr:acme/app#5')).toBe(true)
-    expect(nodes.find(x => x.id === `item:${review.id}`)?.critical).toBe(true)
-    expect(nodes.find(x => x.id === 'pr:acme/app#5')?.waitsForYou).toBe(true)
-  })
-
-  it('links the two PRs a conflict names', () => {
-    const conflict = item({ kind: 'conflict', anchors: [{ type: 'pr', url: url(7) }, { type: 'pr', url: url(8) }] })
-    const { nodes, edges } = buildWorkTree({ tasks: [task(1, { items: [conflict] })], cards: [], prs: prs(pr(7), pr(8)) })
-    expect(nodes.find(x => x.id === `item:${conflict.id}`)?.kind).toBe('conflict')
-    const links = edges.filter(e => e.source === `item:${conflict.id}`)
-    expect(links.map(e => e.target).sort()).toEqual(['pr:acme/app#7', 'pr:acme/app#8'])
-    expect(links.every(e => e.kind === 'conflict')).toBe(true)
-  })
-
-  it('marks a PR Ricardo is asked to review on GitHub', () => {
-    const { nodes } = buildWorkTree({ tasks: [task(1, { pr_url: url(9) })], cards: [], prs: prs(pr(9, { reviewRequested: true, isDraft: true })) })
-    expect(nodes.find(x => x.id === 'pr:acme/app#9')).toMatchObject({ waitsForYou: true, muted: true })
-  })
-
-  it('keeps three open items apart and groups four or more, with mixed kinds hanging the task under the group when one is a decision', () => {
-    const three = Array.from({ length: 3 }, () => item({ kind: 'decision' }))
-    expect(buildWorkTree({ tasks: [task(1, { items: three })], cards: [], prs: new Map() }).nodes.filter(x => x.kind === 'decision')).toHaveLength(3)
-    const mixed = [item({ kind: 'review' }), item({ kind: 'review' }), item({ kind: 'review' }), item({ kind: 'decision' })]
-    const { nodes, edges } = buildWorkTree({ tasks: [task(2, { items: mixed })], cards: [], prs: new Map() })
-    expect(nodes.find(x => x.id === 'items:2')?.kind).toBe('decision')
-    expect(hasEdge(edges, 'items:2', 'task:2')).toBe(true)
-  })
-
-  it('groups many open items of a task into one node', () => {
-    const many = Array.from({ length: 4 }, () => item({ kind: 'decision' }))
-    const { nodes } = buildWorkTree({ tasks: [task(1, { items: many })], cards: [], prs: new Map() })
-    expect(nodes.filter(x => x.kind === 'decision')).toHaveLength(1)
-    expect(nodes.find(x => x.id === 'items:1')).toMatchObject({ count: 4, title: '4 items wait for you', waitsForYou: true })
-  })
-
-  it('shows parked tasks only in the "all" scope, unless they are on a focused card', () => {
-    const parked = task(1, { status: 'parked' })
-    const parkedAsking = task(2, { status: 'parked', items: [item({ kind: 'question' })] })
-    const parkedOnCard = task(3, { status: 'parked', items: [item({ kind: 'fyi', card_id: 4 })] })
-    const working = task(5)
-    const cards = [{ id: 4, title: 'Focused', status: 'focused' as const, position: 1, updated: '' }]
-    const taskIds = (scope: 'active' | 'all') => ids(buildWorkTree({ tasks: [parked, parkedAsking, parkedOnCard, working], cards, prs: new Map(), scope }).nodes).filter(i => i.startsWith('task:')).sort()
-    expect(taskIds('active')).toEqual(['task:3', 'task:5'])
-    expect(taskIds('all')).toEqual(['task:1', 'task:2', 'task:3', 'task:5'])
-  })
-
-  it('counts the parked tasks the active scope leaves out that still wait for Ricardo', () => {
-    const tasks = [task(1, { status: 'parked', items: [item({ kind: 'question' })] }), task(2, { status: 'parked' }), task(3)]
-    expect(buildWorkTree({ tasks, cards: [], prs: new Map() }).hiddenWaiting).toBe(1)
-    expect(buildWorkTree({ tasks, cards: [], prs: new Map(), scope: 'all' }).hiddenWaiting).toBe(0)
-  })
-
-  it('has no edge to a node that is not there and no duplicate edges', () => {
-    const shared = item({ kind: 'review', anchors: [{ type: 'pr', url: url(1) }, { type: 'pr', url: url(404) }] })
-    const { nodes, edges } = buildWorkTree({
-      tasks: [task(1, { pr_url: url(1), items: [shared] }), task(2, { pr_url: url(1) })],
-      cards: [],
-      prs: prs(pr(1), pr(404, { state: 'CLOSED' })),
-    })
-    const known = new Set(ids(nodes))
-    expect(edges.every(e => known.has(e.source) && known.has(e.target))).toBe(true)
-    expect(new Set(edges.map(e => e.id)).size).toBe(edges.length)
-  })
-})
-
 describe('the card of a task', () => {
   it('is the card most of its items belong to, the first one on a tie, and none without items on a card', () => {
     expect(cardOf(task(1, { items: [item({ kind: 'fyi', card_id: 2 }), item({ kind: 'fyi', card_id: 3 }), item({ kind: 'fyi', card_id: 3 })] }))).toBe(3)
@@ -213,161 +84,6 @@ describe('what GitHub says about a PR', () => {
 describe('PR keys of odd URLs', () => {
   it('does not read a number from a URL with a hash in the repo name', () => {
     expect(prKey('https://github.com/a/b#x/pull/1')).toBeNull()
-  })
-})
-
-describe('links and counts on the nodes', () => {
-  it('keeps a focused card without open work, and leaves out a parked card without any', () => {
-    const cards = [{ id: 1, title: 'Focused', status: 'focused' as const, position: 1, updated: '' }, { id: 2, title: 'Parked', status: 'parked' as const, position: 2, updated: '' }]
-    const { nodes } = buildWorkTree({ tasks: [], cards, prs: new Map() })
-    expect(ids(nodes)).toEqual(['card:1'])
-    expect(nodes[0]).toMatchObject({ tasks: 0, waiting: 0, status: 'focused' })
-  })
-
-  it('gives a card its status, what is under it and what waits for Ricardo, and its own links', () => {
-    const decision = item({ kind: 'decision', card_id: 7 })
-    const { nodes } = buildWorkTree({
-      tasks: [task(1, { items: [decision] }), task(2, { items: [item({ kind: 'fyi', card_id: 7 })] })],
-      cards: [{ id: 7, title: 'Card', status: 'focused', position: 1, updated: '', links: [{ label: 'Plan', url: 'https://example.com/plan' }] }],
-      prs: new Map(),
-    })
-    const card = nodes.find(x => x.id === 'card:7')!
-    expect(card).toMatchObject({ status: 'focused', tasks: 2, waiting: 1 })
-    expect(card.links).toEqual([{ label: 'On the focus page', url: null, route: '/focus' }, { label: 'Plan', url: 'https://example.com/plan', route: null }])
-  })
-
-  it('counts "Not on a card" too', () => {
-    const { nodes } = buildWorkTree({ tasks: [task(1)], cards: [], prs: new Map() })
-    expect(nodes.find(x => x.id === 'card:none')).toMatchObject({ tasks: 1, waiting: 0, status: 'none' })
-  })
-
-  it('links a task to itself and its PRs, an item to itself, its task and its PRs, and a PR to itself, its tasks and its items', () => {
-    const review = item({ kind: 'review', anchors: [{ type: 'pr', url: url(5) }] })
-    const { nodes } = buildWorkTree({ tasks: [task(1, { pr_url: url(5), links: [{ label: 'Plan', url: 'https://example.com/plan' }], items: [review] })], cards: [], prs: prs(pr(5)) })
-    const labels = (id: string) => nodes.find(x => x.id === id)!.links.map(l => l.label)
-    expect(labels('task:1')).toEqual(['T-1', 'app #5', 'Plan'])
-    expect(labels(`item:${review.id}`)).toEqual([`I-${review.id}`, 'T-1', 'app #5'])
-    expect(labels('pr:acme/app#5')).toEqual(['app #5', 'T-1', `I-${review.id}`])
-    expect(nodes.find(x => x.id === 'pr:acme/app#5')!.links[0]).toMatchObject({ url: url(5), route: null })
-    expect(nodes.find(x => x.id === 'task:1')!.links[0]).toMatchObject({ url: null, route: '/inbox#task-1' })
-  })
-
-  it('lists the first items of a group, each with its own link', () => {
-    const many = Array.from({ length: 6 }, () => item({ kind: 'decision' }))
-    const { nodes } = buildWorkTree({ tasks: [task(1, { items: many })], cards: [], prs: new Map() })
-    const group = nodes.find(x => x.id === 'items:1')!
-    expect(group.links.slice(0, 4).map(l => l.route)).toEqual(many.slice(0, 4).map(i => `/inbox#I-${i.id}`))
-  })
-})
-
-describe('edges drawn twice', () => {
-  it('leaves out the "belongs to" edge to a PR that already hangs under a child of the same task (#261 under #260)', () => {
-    const { edges } = buildWorkTree({
-      tasks: [task(1, { pr_url: url(260), links: [{ label: '', url: url(261) }] })],
-      cards: [],
-      prs: prs(pr(260, { head: 'feature/260' }), pr(261, { head: 'feature/261', base: 'feature/260' })),
-    })
-    expect(hasEdge(edges, 'task:1', 'pr:acme/app#260')).toBe(true)
-    expect(hasEdge(edges, 'pr:acme/app#260', 'pr:acme/app#261')).toBe(true)
-    expect(hasEdge(edges, 'task:1', 'pr:acme/app#261')).toBe(false)
-  })
-
-  it('leaves out a PR edge that a review on the way already covers, and keeps every edge that says something', () => {
-    const review = item({ kind: 'review', anchors: [{ type: 'pr', url: url(5) }] })
-    const { edges } = buildWorkTree({ tasks: [task(1, { pr_url: url(5), items: [review] })], cards: [], prs: prs(pr(5)) })
-    expect(hasEdge(edges, 'task:1', `item:${review.id}`)).toBe(true)
-    expect(hasEdge(edges, `item:${review.id}`, 'pr:acme/app#5')).toBe(true)
-    expect(hasEdge(edges, 'task:1', 'pr:acme/app#5')).toBe(false)
-    const conflict = item({ kind: 'conflict', anchors: [{ type: 'pr', url: url(7) }, { type: 'pr', url: url(8) }] })
-    const both = buildWorkTree({ tasks: [task(2, { pr_url: url(7), items: [conflict] })], cards: [], prs: prs(pr(7), pr(8)) })
-    expect(both.edges.filter(e => e.kind === 'conflict')).toHaveLength(2)
-  })
-})
-
-describe('GitHub as a second source', () => {
-  const repoPr = (number: number, partial: Partial<WorkPrInfo> = {}) => pr(number, { author: 'jenny', ...partial })
-
-  it('puts the PRs that wait for Ricardo under "Reviews for you", per repo, with the Waits for you mark', () => {
-    const { nodes, edges } = buildWorkTree({
-      tasks: [],
-      cards: [],
-      prs: prs(repoPr(1), repoPr(2, { repo: 'acme/other', key: 'acme/other#2', url: 'https://github.com/acme/other/pull/2' })),
-      github: { reviews: ['acme/app#1', 'acme/other#2'], mine: [] },
-    })
-    expect(nodes.find(x => x.id === 'reviews')).toMatchObject({ kind: 'card', title: 'Reviews for you', status: 'reviews', prs: 2, waiting: 2 })
-    expect(hasEdge(edges, 'reviews', 'reviews:acme/app')).toBe(true)
-    expect(hasEdge(edges, 'reviews:acme/app', 'pr:acme/app#1')).toBe(true)
-    expect(hasEdge(edges, 'reviews:acme/other', 'pr:acme/other#2')).toBe(true)
-    expect(nodes.find(x => x.id === 'pr:acme/app#1')).toMatchObject({ waitsForYou: true, external: true })
-  })
-
-  it('marks a PR a task already mentions instead of adding it twice, and leaves out merged and unknown PRs', () => {
-    const { nodes } = buildWorkTree({
-      tasks: [task(1, { pr_url: url(1) })],
-      cards: [],
-      prs: prs(repoPr(1), repoPr(2, { state: 'MERGED' })),
-      github: { reviews: ['acme/app#1', 'acme/app#2', 'acme/app#3'], mine: [] },
-    })
-    expect(nodes.filter(x => x.id === 'pr:acme/app#1')).toHaveLength(1)
-    expect(nodes.find(x => x.id === 'pr:acme/app#1')?.waitsForYou).toBe(true)
-    expect(ids(nodes)).not.toContain('pr:acme/app#2')
-    expect(ids(nodes)).not.toContain('pr:acme/app#3')
-    expect(ids(nodes)).not.toContain('reviews')
-  })
-
-  it('hangs an own PR under the task whose repo and branch it has, and puts the others under "Your other open PRs"', () => {
-    const { nodes, edges } = buildWorkTree({
-      tasks: [task(1, { repo: 'acme/app', branch: 'feature/mine' })],
-      cards: [],
-      prs: prs(pr(1, { head: 'feature/mine' }), pr(2, { head: 'feature/other', isDraft: true })),
-      github: { reviews: [], mine: ['acme/app#1', 'acme/app#2'] },
-    })
-    expect(hasEdge(edges, 'task:1', 'pr:acme/app#1')).toBe(true)
-    expect(hasEdge(edges, 'mine:acme/app', 'pr:acme/app#2')).toBe(true)
-    expect(nodes.find(x => x.id === 'mine')).toMatchObject({ title: 'Your other open PRs', prs: 1, waiting: 0 })
-    expect(nodes.find(x => x.id === 'pr:acme/app#2')).toMatchObject({ waitsForYou: false, muted: true })
-    // The short repo name of a task matches too.
-    const short = buildWorkTree({ tasks: [task(2, { repo: 'app', branch: 'feature/mine' })], cards: [], prs: prs(pr(1, { head: 'feature/mine' })), github: { reviews: [], mine: ['acme/app#1'] } })
-    expect(hasEdge(short.edges, 'task:2', 'pr:acme/app#1')).toBe(true)
-  })
-
-  it('puts the PRs of many repos in one group instead of one node per repo', () => {
-    const list = Array.from({ length: 6 }, (_, i) => pr(10 + i, { repo: `acme/r${i}`, key: `acme/r${i}#${10 + i}`, url: `https://github.com/acme/r${i}/pull/${10 + i}` }))
-    const { nodes, edges } = buildWorkTree({ tasks: [], cards: [], prs: prs(...list), github: { reviews: [], mine: list.map(l => l.key) } })
-    expect(nodes.some(x => x.status === 'repo')).toBe(false)
-    expect(list.every(l => hasEdge(edges, 'mine', `pr:${l.key}`))).toBe(true)
-    expect(nodes.find(x => x.id === 'mine')).toMatchObject({ prs: 6 })
-  })
-
-  it('keeps the roots in order: cards, reviews, own PRs, not on a card', () => {
-    const { nodes } = buildWorkTree({
-      tasks: [task(1)],
-      cards: [{ id: 3, title: 'C', status: 'focused', position: 1, updated: '' }],
-      prs: prs(pr(1), pr(2)),
-      github: { reviews: ['acme/app#1'], mine: ['acme/app#2'] },
-    })
-    expect(ids(nodes).filter(i => ['card:3', 'reviews', 'mine', 'card:none'].includes(i))).toEqual(['card:3', 'reviews', 'mine', 'card:none'])
-  })
-})
-
-describe('colleague drafts', () => {
-  it('sit muted in one group of the reviews view, without the "waits for you" mark, and are not counted as waiting', () => {
-    const drafts = Array.from({ length: 3 }, (_, i) => pr(40 + i, { isDraft: true, author: 'jenny' }))
-    const { nodes, edges } = buildWorkTree({ tasks: [], cards: [], prs: prs(...drafts, pr(50, { author: 'jenny' })), github: { reviews: ['acme/app#50'], drafts: drafts.map(d => d.key), mine: [] } })
-    expect(nodes.find(x => x.id === 'reviews:drafts')).toMatchObject({ title: 'Colleague drafts (not ready)', muted: true, prs: 3, waiting: 0 })
-    expect(hasEdge(edges, 'reviews', 'reviews:drafts')).toBe(true)
-    for (const d of drafts) {
-      expect(hasEdge(edges, 'reviews:drafts', `pr:${d.key}`)).toBe(true)
-      expect(nodes.find(x => x.id === `pr:${d.key}`)).toMatchObject({ waitsForYou: false, muted: true, external: true })
-    }
-    expect(nodes.find(x => x.id === 'reviews')).toMatchObject({ prs: 4, waiting: 1 })
-  })
-
-  it('makes the reviews view out of drafts alone, and leaves out merged ones', () => {
-    const { nodes } = buildWorkTree({ tasks: [], cards: [], prs: prs(pr(1, { isDraft: true }), pr(2, { isDraft: true, state: 'CLOSED' })), github: { reviews: [], drafts: ['acme/app#1', 'acme/app#2'], mine: [] } })
-    expect(ids(nodes)).toContain('reviews')
-    expect(ids(nodes)).toContain('pr:acme/app#1')
-    expect(ids(nodes)).not.toContain('pr:acme/app#2')
   })
 })
 
@@ -431,6 +147,187 @@ describe('what shows of the review requests', () => {
   })
 })
 
+const card = (id: number, title = `Card ${id}`, position = id) => ({ id, title, status: 'focused' as const, position, updated: '' })
+const repoId = (parent: string, repo = 'acme/app') => `repo:${parent}:${repo}`
+
+describe('the work tree: card, repo, PRs', () => {
+  it('puts the repos of a card under it, its PRs under each repo, in the cards order, and the rest under "Not on a card"', () => {
+    const a = task(1, { pr_url: url(1), items: [item({ kind: 'fyi', card_id: 7 })] })
+    const b = task(2, { pr_url: url(2) })
+    const { nodes, edges } = buildWorkTree({ tasks: [b, a], cards: [card(8, 'Second', 2), card(7, 'First', 1)], prs: prs(pr(1), pr(2)) })
+    expect(ids(nodes).filter(i => i.startsWith('card:'))).toEqual(['card:7', 'card:8', 'card:none'])
+    expect(hasEdge(edges, 'card:7', repoId('card:7'))).toBe(true)
+    expect(hasEdge(edges, repoId('card:7'), 'pr:acme/app#1')).toBe(true)
+    expect(hasEdge(edges, repoId('card:none'), 'pr:acme/app#2')).toBe(true)
+    expect(nodes.some(x => x.id.startsWith('task:') || x.id.startsWith('item:'))).toBe(false)
+  })
+
+  it('leaves out done and dropped tasks, merged and closed PRs and answered items', () => {
+    const { nodes } = buildWorkTree({
+      tasks: [
+        task(1, { status: 'done' }),
+        task(2, { status: 'dropped' }),
+        task(3, { pr_url: url(30), links: [{ label: '', url: url(31) }], items: [item({ kind: 'decision', status: 'answered' }), item({ kind: 'question', needs_you: false })] }),
+      ],
+      cards: [],
+      prs: prs(pr(30, { state: 'MERGED' }), pr(31)),
+    })
+    expect(ids(nodes)).toEqual(['card:none', repoId('card:none'), 'pr:acme/app#31'])
+    expect(nodes.find(x => x.id === 'pr:acme/app#31')!.items).toEqual([])
+  })
+
+  it('shows an item as a row on the PR it names, and marks that PR as waiting', () => {
+    const decision = item({ kind: 'decision', title: 'Which one?', severity: 'critical', anchors: [{ type: 'pr', url: url(5) }] })
+    const { nodes } = buildWorkTree({ tasks: [task(1, { items: [decision] })], cards: [], prs: prs(pr(5)) })
+    const p = nodes.find(x => x.id === 'pr:acme/app#5')!
+    expect(p).toMatchObject({ waitsForYou: true, critical: true })
+    expect(p.items).toEqual([{ id: decision.id, kind: 'decision', title: 'Which one?', critical: true, route: `/inbox#I-${decision.id}` }])
+    expect(nodes.find(x => x.id === repoId('card:none'))).toMatchObject({ waiting: 1, items: [] })
+  })
+
+  it('puts an item without a PR on the repo of its task, and without a repo on the card', () => {
+    const onRepo = item({ kind: 'question' })
+    const onCard = item({ kind: 'decision', card_id: 7 })
+    const { nodes } = buildWorkTree({
+      tasks: [task(1, { repo: 'acme/app', items: [onRepo] }), task(2, { items: [onCard] })],
+      cards: [card(7)],
+      prs: prs(pr(1)),
+    })
+    expect(nodes.find(x => x.id === repoId('card:none'))).toMatchObject({ waitsForYou: true, items: [{ id: onRepo.id }] })
+    expect(nodes.find(x => x.id === 'card:7')).toMatchObject({ waitsForYou: true, items: [{ id: onCard.id }], waiting: 1 })
+  })
+
+  it('shows a task as a line on its PR, else on its repo, else on the card; it is never a node', () => {
+    const { nodes } = buildWorkTree({
+      tasks: [task(1, { pr_url: url(1), branch: 'feature/1' }), task(2, { repo: 'acme/app' }), task(3)],
+      cards: [],
+      prs: prs(pr(1)),
+    })
+    expect(nodes.find(x => x.id === 'pr:acme/app#1')!.sessions).toMatchObject([{ id: 1, session: 1, status: 'working', route: '/inbox#task-1' }])
+    expect(nodes.find(x => x.id === repoId('card:none'))!.sessions).toMatchObject([{ id: 2 }])
+    expect(nodes.find(x => x.id === 'card:none')!.sessions).toMatchObject([{ id: 3 }])
+    expect(nodes.find(x => x.id === 'card:none')!.tasks).toBe(3)
+  })
+
+  it('shows parked tasks only in the "all" scope, unless they are on a focused card', () => {
+    const parked = task(1, { status: 'parked', pr_url: url(1) })
+    const onCard = task(2, { status: 'parked', pr_url: url(2), items: [item({ kind: 'fyi', card_id: 7 })] })
+    const input = { tasks: [parked, onCard], cards: [card(7)], prs: prs(pr(1), pr(2)) }
+    expect(ids(buildWorkTree(input).nodes)).not.toContain('pr:acme/app#1')
+    expect(ids(buildWorkTree(input).nodes)).toContain('pr:acme/app#2')
+    expect(ids(buildWorkTree({ ...input, scope: 'all' }).nodes)).toContain('pr:acme/app#1')
+  })
+})
+
+describe('the repos in the links of a card', () => {
+  it('shows a repo of a card link under the card, with the open PRs of Ricardo in it', () => {
+    const own = pr(1, { head: 'feature/own' })
+    const { edges, nodes } = buildWorkTree({
+      tasks: [],
+      cards: [{ ...card(7), links: [{ label: 'Repo', url: 'https://github.com/acme/app' }, { label: 'Doc', url: 'https://example.com' }] }],
+      prs: prs(own),
+      github: { reviews: [], mine: [own.key] },
+    })
+    expect(hasEdge(edges, 'card:7', repoId('card:7'))).toBe(true)
+    expect(hasEdge(edges, repoId('card:7'), 'pr:acme/app#1')).toBe(true)
+    expect(ids(nodes)).not.toContain('mine')
+  })
+})
+
+describe('the order of the PRs of a repo', () => {
+  const chain = (list: WorkPrInfo[], extra: Partial<Parameters<typeof buildWorkTree>[0]> = {}) => {
+    const t = task(1, { pr_url: list[0]!.url, links: list.slice(1).map(p => ({ label: '', url: p.url })) })
+    return buildWorkTree({ tasks: [t], cards: [], prs: prs(...list), ...extra }).edges
+  }
+
+  it('follows the stack: a PR under the PR it builds on, also when that PR is not ours', () => {
+    const { nodes, edges } = buildWorkTree({
+      tasks: [task(1, { pr_url: url(2) })],
+      cards: [],
+      prs: prs(pr(1, { head: 'feature/base', author: 'colleague' }), pr(2, { base: 'feature/base' })),
+    })
+    expect(edges.find(e => e.target === 'pr:acme/app#2')).toMatchObject({ source: 'pr:acme/app#1', kind: 'stacked' })
+    expect(hasEdge(edges, repoId('card:none'), 'pr:acme/app#1')).toBe(true)
+    expect(nodes.find(x => x.id === 'pr:acme/app#1')?.external).toBe(true)
+  })
+
+  it('does not stack a PR on a normal base branch', () => {
+    const edges = chain([pr(1, { head: 'feature/a' }), pr(2, { head: 'feature/b' })])
+    expect(edges.some(e => e.kind === 'stacked')).toBe(false)
+    expect(hasEdge(edges, repoId('card:none'), 'pr:acme/app#1')).toBe(true)
+    expect(hasEdge(edges, repoId('card:none'), 'pr:acme/app#2')).toBe(true)
+  })
+
+  it('follows the kind of work when nothing is stacked: CI repair, backend, frontend', () => {
+    const edges = chain([pr(1, { title: 'Frontend: new form' }), pr(2, { title: 'CI repair for the build' }), pr(3, { title: 'Backend: API for forms' })])
+    expect(hasEdge(edges, repoId('card:none'), 'pr:acme/app#2')).toBe(true)
+    expect(hasEdge(edges, 'pr:acme/app#2', 'pr:acme/app#3')).toBe(true)
+    expect(hasEdge(edges, 'pr:acme/app#3', 'pr:acme/app#1')).toBe(true)
+  })
+
+  it('puts PRs side by side under the repo when neither the stack nor the kind says an order', () => {
+    const edges = chain([pr(1, { title: 'Tidy' }), pr(2, { title: 'Docs words' }), pr(3, { title: 'Frontend only' })])
+    expect(edges.filter(e => e.source === repoId('card:none')).map(e => e.target).sort()).toEqual(['pr:acme/app#1', 'pr:acme/app#2', 'pr:acme/app#3'])
+  })
+})
+
+describe('what a conflict or a wait between PRs looks like', () => {
+  it('links the two PRs a conflict names with a conflict edge, and the item is a row on the first', () => {
+    const c = item({ kind: 'conflict', anchors: [{ type: 'pr', url: url(1) }, { type: 'pr', url: url(2) }] })
+    const { nodes, edges } = buildWorkTree({ tasks: [task(1, { items: [c] })], cards: [], prs: prs(pr(1), pr(2)) })
+    expect(edges.find(e => e.kind === 'conflict')).toMatchObject({ source: 'pr:acme/app#1', target: 'pr:acme/app#2' })
+    expect(nodes.find(x => x.id === 'pr:acme/app#1')!.items).toMatchObject([{ kind: 'conflict' }])
+  })
+
+  it('does not count what lies behind a conflict edge as part of the card', () => {
+    const other = pr(2, { repo: 'acme/other', key: 'acme/other#2', url: 'https://github.com/acme/other/pull/2' })
+    const c2 = item({ kind: 'conflict', anchors: [{ type: 'pr', url: url(1) }, { type: 'pr', url: other.url }] })
+    const { nodes } = buildWorkTree({ tasks: [task(1, { items: [c2] })], cards: [], prs: prs(pr(1), other) })
+    expect(nodes.find(x => x.id === 'card:none')!.prs).toBe(2)
+  })
+})
+
+describe('GitHub as a second source', () => {
+  const colleague = pr(1, { author: 'jenny' })
+
+  it('puts the PRs that wait for Ricardo under "Reviews for you", per repo, with the Waits for you mark', () => {
+    const other = pr(2, { author: 'jenny', repo: 'acme/other', key: 'acme/other#2', url: 'https://github.com/acme/other/pull/2' })
+    const { nodes, edges } = buildWorkTree({ tasks: [], cards: [], prs: prs(colleague, other), github: { reviews: [colleague.key, other.key], mine: [] } })
+    expect(hasEdge(edges, 'reviews', repoId('reviews'))).toBe(true)
+    expect(hasEdge(edges, repoId('reviews'), 'pr:acme/app#1')).toBe(true)
+    expect(hasEdge(edges, repoId('reviews', 'acme/other'), 'pr:acme/other#2')).toBe(true)
+    expect(nodes.find(x => x.id === 'pr:acme/app#1')).toMatchObject({ waitsForYou: true, external: true })
+    expect(nodes.find(x => x.id === 'reviews')).toMatchObject({ waiting: 2, prs: 2 })
+  })
+
+  it('marks a PR a task already mentions instead of adding it twice, and leaves out merged and unknown PRs', () => {
+    const { nodes } = buildWorkTree({
+      tasks: [task(1, { pr_url: colleague.url })],
+      cards: [],
+      prs: prs(colleague, pr(3, { state: 'MERGED' })),
+      github: { reviews: [colleague.key, 'acme/app#3', 'acme/app#99'], mine: [] },
+    })
+    expect(nodes.filter(x => x.id === 'pr:acme/app#1')).toHaveLength(1)
+    expect(ids(nodes)).not.toContain('reviews')
+    expect(ids(nodes)).not.toContain('pr:acme/app#3')
+  })
+
+  it('hangs an own PR under the repo of the task whose repo and branch it has, and puts the others under "Your other open PRs"', () => {
+    const own = pr(1, { head: 'feature/own' })
+    const loose = pr(2)
+    const { edges } = buildWorkTree({ tasks: [task(1, { repo: 'acme/app', branch: 'feature/own' })], cards: [card(7)], prs: prs(own, loose), github: { reviews: [], mine: [own.key, loose.key] } })
+    expect(hasEdge(edges, repoId('card:none'), 'pr:acme/app#1')).toBe(true)
+    expect(hasEdge(edges, repoId('mine'), 'pr:acme/app#2')).toBe(true)
+  })
+
+  it('sits colleagues\' drafts quietly under their repo in the reviews view, without the "waits for you" mark', () => {
+    const draft = pr(5, { author: 'jenny', isDraft: true })
+    const { nodes } = buildWorkTree({ tasks: [], cards: [], prs: prs(colleague, draft), github: { reviews: [colleague.key], drafts: [draft.key], mine: [] } })
+    expect(nodes.find(x => x.id === 'pr:acme/app#5')).toMatchObject({ waitsForYou: false, muted: true, external: true })
+    expect(nodes.find(x => x.id === 'reviews')!.waiting).toBe(1)
+  })
+})
+
 describe('"Not for me"', () => {
   const pr1 = pr(1, { author: 'jenny' })
   const base = { tasks: [], cards: [], prs: prs(pr1), github: { reviews: [pr1.key], mine: [] } }
@@ -442,7 +339,6 @@ describe('"Not for me"', () => {
     const hidden = buildWorkTree({ ...base, hidden: new Map([['pr:acme/app#1', stamp]]) })
     expect(ids(hidden.nodes)).not.toContain('pr:acme/app#1')
     expect(hidden.hiddenIds).toEqual(['pr:acme/app#1'])
-    // Its group has no PR left to show.
     expect(hidden.edges.some(e => e.target === 'pr:acme/app#1')).toBe(false)
   })
 
@@ -455,28 +351,19 @@ describe('"Not for me"', () => {
     expect(ids(approved.nodes)).toContain('pr:acme/app#1')
   })
 
-  it('hides a repo group with the PRs only it leads to, and an item without its task', () => {
+  it('hides a repo with the PRs only it leads to', () => {
     const second = pr(2, { author: 'jenny', repo: 'acme/other', key: 'acme/other#2', url: 'https://github.com/acme/other/pull/2' })
     const both = { ...base, prs: prs(pr1, second), github: { reviews: [pr1.key, second.key], mine: [] } }
-    const group = buildWorkTree(both).nodes.find(x => x.id === 'reviews:acme/app')!
+    const group = buildWorkTree(both).nodes.find(x => x.id === repoId('reviews'))!
     expect(group.hideStamp).toBe('group')
     const hidden = buildWorkTree({ ...both, hidden: new Map([[group.id, 'group']]) })
-    expect(ids(hidden.nodes)).not.toContain('reviews:acme/app')
+    expect(ids(hidden.nodes)).not.toContain(group.id)
     expect(ids(hidden.nodes)).not.toContain('pr:acme/app#1')
     expect(ids(hidden.nodes)).toContain('pr:acme/other#2')
-
-    const decision = item({ kind: 'decision' })
-    const withItem = { tasks: [task(1, { items: [decision] })], cards: [], prs: new Map<string, WorkPrInfo>() }
-    const itemId = `item:${decision.id}`
-    const itemStamp = buildWorkTree(withItem).nodes.find(x => x.id === itemId)!.hideStamp
-    const without = buildWorkTree({ ...withItem, hidden: new Map([[itemId, itemStamp]]) })
-    expect(ids(without.nodes)).not.toContain(itemId)
-    expect(ids(without.nodes)).toContain('task:1')
-    expect(hasEdge(without.edges, 'card:none', 'task:1')).toBe(true)
   })
 
-  it('cannot hide a card or a task', () => {
-    const { nodes } = buildWorkTree({ tasks: [task(1)], cards: [{ id: 3, title: 'C', status: 'focused', position: 1, updated: '' }], prs: new Map() })
-    expect(nodes.filter(x => x.kind === 'card' || x.kind === 'task').every(x => x.hideStamp === '')).toBe(true)
+  it('cannot hide a card', () => {
+    const { nodes } = buildWorkTree({ tasks: [task(1)], cards: [card(3)], prs: new Map() })
+    expect(nodes.filter(x => x.kind === 'card').every(x => x.hideStamp === '')).toBe(true)
   })
 })

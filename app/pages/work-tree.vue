@@ -326,6 +326,9 @@ watch([shown, expanded, measured], ([whole, open, sizes]) => {
     style: { stroke: EDGE_STYLE[e.kind].stroke, strokeWidth: EDGE_STYLE[e.kind].width, strokeDasharray: EDGE_STYLE[e.kind].dash },
     data: { kind: e.kind, path: roundedPath(routes.get(e.id) ?? []) },
   }))
+  // A view that shows nodes which were already drawn (a root of the board you are on) raises no "nodes initialized": look at the
+  // sizes once the new layout is drawn, and fit then.
+  if (import.meta.client) void nextTick(() => setTimeout(settle, 80))
 }, { immediate: true })
 
 /** Reads the real size of the drawn nodes; when one differs from what the layout used, lays out again with it. */

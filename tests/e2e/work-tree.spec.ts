@@ -368,3 +368,34 @@ test('answers an item on its node and attaches an untied one to a topic', async 
   await node.getByRole('combobox').selectOption('topic-a')
   await expect.poll(() => posts.at(-1)).toMatchObject({ url: '/api/work-tree/groups', body: { groups: [{ id: 'topic-a', items: [5] }] } })
 })
+
+test('the first click on a root fits its part of the board', async ({ page }) => {
+  const pr = (n: number, repo: string) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/${repo}#${n}@mine-pds`, board: 'mine-pds', title: `PR ${n} of ${repo}`, url: `https://github.com/acme/${repo}/pull/${n}`, links: [] })
+  const lead = (repo: string) => ({ ...fixtureNode('repo:card:1:acme/api'), id: `repo:mine-pds:acme/${repo}`, board: 'mine-pds', title: repo })
+  // "api" has a stack five PRs deep, "web" one PR: the whole board is tall, the part of "web" is small.
+  const apiPrs = [1, 2, 3, 4, 5].map(n => pr(n, 'api'))
+  const webPr = pr(9, 'web')
+  const edges = [
+    { id: 'l1', source: lead('api').id, target: apiPrs[0]!.id, kind: 'structure' },
+    ...apiPrs.slice(1).map((p, i) => ({ id: `s${i}`, source: apiPrs[i]!.id, target: p.id, kind: 'stacked' })),
+    { id: 'l2', source: lead('web').id, target: webPr.id, kind: 'structure' },
+  ]
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: { ...workTreeFixture, boards: [{ id: 'mine-pds', title: 'My paqtdesign PRs', hint: '', prs: 6, waiting: 0 }], groups: [], nodes: [lead('api'), lead('web'), ...apiPrs, webPr], edges },
+  }))
+  await page.addInitScript(() => localStorage.setItem('repo-dashboard:work-tree-expanded', JSON.stringify(['board:mine-pds'])))
+  await page.goto('/work-tree')
+  const pane = page.locator('.vue-flow__transformationpane')
+  const scale = async () => Number(/scale\(([\d.]+)\)/.exec(await pane.evaluate(el => (el as HTMLElement).style.transform))?.[1] ?? 0)
+  await expect(page.getByTestId('work-node-pr:acme/api#5@mine-pds')).toBeVisible()
+  await expect.poll(scale).toBeGreaterThan(0)
+  const whole = await scale()
+  await page.getByTestId('work-tree-boards').getByRole('treeitem', { name: /^web\b/ }).click()
+  await expect(page.getByTestId('work-tree-crumbs')).toContainText('web')
+  // Fitted on the first click: the part is small, so it is shown larger than the whole board was.
+  await expect.poll(scale).toBeGreaterThan(whole * 1.3)
+  const canvas = await page.getByTestId('work-tree').boundingBox()
+  const node = await page.getByTestId('work-node-pr:acme/web#9@mine-pds').boundingBox()
+  expect(node!.x).toBeGreaterThanOrEqual(canvas!.x)
+  expect(node!.x + node!.width).toBeLessThanOrEqual(canvas!.x + canvas!.width + 1)
+})

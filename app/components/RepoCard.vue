@@ -168,7 +168,8 @@ const loudBadges = computed(() => rawChanges.value > 0 || (tree.value?.conflicte
           <span><span
             v-if="item.worktree"
             class="font-semibold"
-          >{{ item.worktree }}: </span>{{ item.message }}</span>
+            :title="item.worktree"
+          >{{ shortWorktree(item.worktree) }}: </span>{{ item.message }}</span>
         </li>
         <li
           v-if="hiddenFindings > 0"

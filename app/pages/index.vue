@@ -238,11 +238,12 @@ function setFilter(next: RepoFilter) {
                 :severity="item.severity"
                 class="mt-0.5 shrink-0"
               />
-              <span class="w-52 shrink-0 truncate font-semibold">{{ repo.name }}</span>
-              <span class="min-w-0 flex-1"><span
+              <span class="w-28 shrink-0 truncate font-semibold sm:w-52">{{ repo.name }}</span>
+              <span class="min-w-0 flex-1 [overflow-wrap:anywhere]"><span
                 v-if="item.worktree"
                 class="font-semibold"
-              >{{ item.worktree }}: </span>{{ item.message }}</span>
+                :title="item.worktree"
+              >{{ shortWorktree(item.worktree) }}: </span>{{ item.message }}</span>
             </button>
           </li>
         </ul>
@@ -301,7 +302,7 @@ function setFilter(next: RepoFilter) {
 
         <div
           v-if="initialLoad"
-          class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+          class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
           aria-busy="true"
           aria-label="Loading repositories"
         >
@@ -319,7 +320,7 @@ function setFilter(next: RepoFilter) {
         </p>
         <ul
           v-else
-          class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+          class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
         >
           <li
             v-for="repo in repos"

@@ -88,7 +88,8 @@ const runs = computed(() => [
                 <span><span
                   v-if="item.worktree"
                   class="font-semibold"
-                >{{ item.worktree }}: </span>{{ item.message }}</span>
+                  :title="item.worktree"
+                >{{ shortWorktree(item.worktree) }}: </span>{{ item.message }}</span>
               </li>
             </ul>
             <p

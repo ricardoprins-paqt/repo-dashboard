@@ -258,3 +258,27 @@ describe('links and counts on the nodes', () => {
     expect(group.links.slice(0, 4).map(l => l.route)).toEqual(many.slice(0, 4).map(i => `/inbox#I-${i.id}`))
   })
 })
+
+describe('edges drawn twice', () => {
+  it('leaves out the "belongs to" edge to a PR that already hangs under a child of the same task (#261 under #260)', () => {
+    const { edges } = buildWorkTree({
+      tasks: [task(1, { pr_url: url(260), links: [{ label: '', url: url(261) }] })],
+      cards: [],
+      prs: prs(pr(260, { head: 'feature/260' }), pr(261, { head: 'feature/261', base: 'feature/260' })),
+    })
+    expect(hasEdge(edges, 'task:1', 'pr:acme/app#260')).toBe(true)
+    expect(hasEdge(edges, 'pr:acme/app#260', 'pr:acme/app#261')).toBe(true)
+    expect(hasEdge(edges, 'task:1', 'pr:acme/app#261')).toBe(false)
+  })
+
+  it('leaves out a PR edge that a review on the way already covers, and keeps every edge that says something', () => {
+    const review = item({ kind: 'review', anchors: [{ type: 'pr', url: url(5) }] })
+    const { edges } = buildWorkTree({ tasks: [task(1, { pr_url: url(5), items: [review] })], cards: [], prs: prs(pr(5)) })
+    expect(hasEdge(edges, 'task:1', `item:${review.id}`)).toBe(true)
+    expect(hasEdge(edges, `item:${review.id}`, 'pr:acme/app#5')).toBe(true)
+    expect(hasEdge(edges, 'task:1', 'pr:acme/app#5')).toBe(false)
+    const conflict = item({ kind: 'conflict', anchors: [{ type: 'pr', url: url(7) }, { type: 'pr', url: url(8) }] })
+    const both = buildWorkTree({ tasks: [task(2, { pr_url: url(7), items: [conflict] })], cards: [], prs: prs(pr(7), pr(8)) })
+    expect(both.edges.filter(e => e.kind === 'conflict')).toHaveLength(2)
+  })
+})

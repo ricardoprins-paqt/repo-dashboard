@@ -315,6 +315,31 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
   }
   const rest = [...nodes.values()].filter(n => n.kind !== 'card')
   const ordered = [...roots, ...rest]
+  // A dependency drawn twice is noise: when a node already hangs under a child of X (#261 under #260 under the task), the
+  // plain "belongs to" edge X -> node is left out. Edges that say something (waits, stacked, conflict) always stay.
+  const outgoing = new Map<string, string[]>()
+  for (const e of edges.values()) outgoing.set(e.source, [...(outgoing.get(e.source) ?? []), e.target])
+  const reachableWithout = (from: string, to: string, skip: string): boolean => {
+    const seen = new Set<string>()
+    const queue = [from]
+    while (queue.length) {
+      const id = queue.shift()!
+      for (const next of outgoing.get(id) ?? []) {
+        if (`${id}->${next}` === skip || seen.has(next)) continue
+        if (next === to) return true
+        seen.add(next)
+        queue.push(next)
+      }
+    }
+    return false
+  }
+  for (const e of [...edges.values()]) {
+    if (e.kind === 'structure' && reachableWithout(e.source, e.target, e.id)) {
+      edges.delete(e.id)
+      outgoing.set(e.source, (outgoing.get(e.source) ?? []).filter(t => t !== e.target))
+    }
+  }
+
   // Drop edges to nodes that are not there.
   const ids = new Set(ordered.map(n => n.id))
   return { nodes: ordered, edges: [...edges.values()].filter(e => ids.has(e.source) && ids.has(e.target)), hiddenWaiting }

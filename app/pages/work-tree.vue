@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { PDSExpCallout } from '@paqtdesign/experimental/vue'
-import { MarkerType, VueFlow, useVueFlow } from '@vue-flow/core'
+import { BaseEdge, MarkerType, VueFlow, useVueFlow } from '@vue-flow/core'
 import type { Edge, Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import type { WorkEdge, WorkNode, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
-import { layoutWorkTree, NODE_SIZE } from '~/utils/work-tree-layout'
+import { layoutWorkTree, NODE_SIZE, roundedPath } from '~/utils/work-tree-layout'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
@@ -112,7 +112,7 @@ watch(view, () => {
   needFit = true
 })
 watch(shown, (g) => {
-  const positions = layoutWorkTree(g.nodes, g.edges)
+  const { positions, routes } = layoutWorkTree(g.nodes, g.edges)
   const title = new Map(g.nodes.map(n => [n.id, n.title]))
   nodes.value = g.nodes.map(n => ({
     id: n.id,
@@ -129,13 +129,13 @@ watch(shown, (g) => {
     id: e.id,
     source: e.source,
     target: e.target,
-    type: 'smoothstep',
+    type: 'work',
     // The target waits for / belongs to / is stacked on the source.
     ariaLabel: `${title.get(e.target) ?? ''} ${EDGE_TEXT[e.kind]} ${title.get(e.source) ?? ''}`,
     focusable: false,
     markerEnd: { type: MarkerType.ArrowClosed, color: EDGE_STYLE[e.kind].stroke },
     style: { stroke: EDGE_STYLE[e.kind].stroke, strokeWidth: EDGE_STYLE[e.kind].width, strokeDasharray: EDGE_STYLE[e.kind].dash },
-    data: { kind: e.kind },
+    data: { kind: e.kind, path: roundedPath(routes.get(e.id) ?? []) },
   }))
 }, { immediate: true })
 
@@ -301,6 +301,15 @@ const LEGEND = [
           >
             <template #node-work="nodeProps">
               <WorkTreeNode v-bind="nodeProps" />
+            </template>
+            <!-- The route comes from the layout, around the nodes in between. -->
+            <template #edge-work="edgeProps">
+              <BaseEdge
+                :id="edgeProps.id"
+                :path="(edgeProps.data as { path: string }).path"
+                :marker-end="edgeProps.markerEnd"
+                :style="edgeProps.style"
+              />
             </template>
             <Background :gap="24" />
             <MiniMap

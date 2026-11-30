@@ -71,6 +71,37 @@ export interface WorkGraphData {
 
 export const DEFAULT_DONE_DAYS = 14
 
+const PR_KEY = /^[\w.-]+\/[\w.-]+#\d+$/
+
+/**
+ * Where an item belongs, from what it says about itself (the status service's `about` and `topic`): a topic (its `topic`, or
+ * `about: topic:<id>`) or a PR (`about: org/repo#n`). `about` a task or another item follows that one (a task by its own `about`
+ * or PR, an item by its own fields), one step.
+ */
+export function itemPlace(item: InboxItem, byId: ReadonlyMap<number, InboxItem>, taskById: ReadonlyMap<number, InboxTask>): { topic?: string, pr?: string, board?: string } {
+  const own = (i: InboxItem): { topic?: string, pr?: string, board?: string } => {
+    const about = i.about ?? ''
+    return {
+      ...(i.topic ? { topic: i.topic } : about.startsWith('topic:') ? { topic: about.slice(6) } : {}),
+      ...(PR_KEY.test(about) ? { pr: about } : {}),
+      ...(about.startsWith('board:') ? { board: about.slice(6) } : {}),
+    }
+  }
+  const direct = own(item)
+  if (direct.topic || direct.pr || direct.board) return direct
+  const about = item.about ?? ''
+  if (/^I-\d+$/.test(about)) {
+    const other = byId.get(Number(about.slice(2)))
+    return other && other.id !== item.id ? own(other) : {}
+  }
+  if (/^T-\d+$/.test(about)) {
+    const task = taskById.get(Number(about.slice(2)))
+    const pr = task ? taskPrKeys(task)[0] : undefined
+    return pr ? { pr } : {}
+  }
+  return {}
+}
+
 /** A topic of the status service as the group a board is built from. */
 export const toGroup = (t: ApiTopic): WorkGroupDef => ({
   id: t.id,
@@ -176,12 +207,23 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
     if (card !== null) cardPrs.set(card, [...(cardPrs.get(card) ?? []), ...taskPrKeys(t)])
   }
   const items = new Map<number, InboxItem>(tasks.flatMap(t => (t.items ?? []).map(i => [i.id, i] as const)))
+  // Items name their place themselves: a topic's rows and a PR's rows come from `topic` and `about`, besides what the topic lists.
+  const taskById = new Map(tasks.map(t => [t.id, t]))
+  const prItems = new Map<string, InboxItem[]>()
+  const topicItems = new Map<string, number[]>()
+  for (const item of items.values()) {
+    const place = itemPlace(item, items, taskById)
+    if (place.topic) topicItems.set(place.topic, [...(topicItems.get(place.topic) ?? []), item.id])
+    else if (place.pr) prItems.set(place.pr, [...(prItems.get(place.pr) ?? []), item])
+  }
+  const withItems = (t: WorkGroupDef): WorkGroupDef => ({ ...t, items: [...new Set([...(t.items ?? []), ...(topicItems.get(t.id) ?? [])])] })
+  const topicsWithItems = topics.map(withItems)
 
   const built: BuiltBoard[] = graph.boards.map((b) => {
     const def: BoardDef = { id: b.id, title: b.title, hint: b.description }
     const shape = b.definition?.shape
     const doneSince = now - (b.definition?.showDoneDays ?? DEFAULT_DONE_DAYS) * 86_400_000
-    const base = { prs, viewer: me, relations, conflicts, hidden, doneSince }
+    const base = { prs, viewer: me, relations, conflicts, hidden, doneSince, prItems }
     let result: { nodes: WorkNode[], edges: WorkEdge[], hiddenIds?: string[] } = { nodes: [], edges: [] }
     if (b.status === 'ready') {
       if (shape === 'pr-graph') {
@@ -189,7 +231,7 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
       }
       else if (shape === 'chains' || shape === 'topics' || shape === 'list') {
         const wanted = new Set(b.definition.include?.topics ?? [])
-        const own = topics.filter(t => t.boards.includes(b.id) || wanted.has(t.id)).map(t => ({ ...t, boards: [b.id] }))
+        const own = topicsWithItems.filter(t => t.boards.includes(b.id) || wanted.has(t.id)).map(t => ({ ...t, boards: [b.id] }))
         // A board of one thing (a focus card) has the card as its topic, with the documents of its roots.
         const cardId = /^card-(\d+)$/.exec(b.id)?.[1]
         const groups: WorkGroupDef[] = shape === 'list' && !own.length
@@ -206,7 +248,7 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
         result = buildGroupBoard(def, { ...base, groups, repoHits, cardPrs, items }, shape === 'chains')
       }
       else if (shape === 'decisions') {
-        result = buildDecisionsBoard(def, tasks, topics, prs, doneSince)
+        result = buildDecisionsBoard(def, tasks, topicsWithItems, prs, doneSince)
       }
     }
     const nodes = result.nodes
@@ -229,7 +271,7 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
 
   const tied = new Set(built.flatMap(b => b.nodes.filter(n => n.kind === 'pr' && n.done === null).map(n => n.id.slice(3, n.id.lastIndexOf('@')))))
   const candidates = [...prs.values()].filter(p => p.state === 'OPEN' && (p.author?.toLowerCase() === me?.toLowerCase() || p.reviewRequested)).map(p => p.key)
-  const u = buildUntiedBoard(UNTIED_BOARD, tasks, topics, prs, tied, candidates)
+  const u = buildUntiedBoard(UNTIED_BOARD, tasks, topicsWithItems, prs, tied, candidates, prItems)
   const untied: BuiltBoard = {
     board: { id: UNTIED_BOARD.id, title: UNTIED_BOARD.title, hint: UNTIED_BOARD.hint, prs: u.nodes.filter(n => n.kind === 'pr' || n.kind === 'item').length, waiting: u.nodes.filter(n => (n.kind === 'pr' || n.kind === 'item') && n.waitsForYou).length },
     nodes: u.nodes,

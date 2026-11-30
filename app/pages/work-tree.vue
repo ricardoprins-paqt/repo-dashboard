@@ -389,6 +389,20 @@ const currentBoard = computed(() => {
   return found && found.definition ? found : null
 })
 const boardPanel = ref<'new' | 'edit' | null>(null)
+// A board that failed: the job that failed, to run it again.
+const failedId = computed(() => (currentBoard.value?.status === 'error' ? currentBoard.value.id : null))
+const { data: failedJobs, refresh: refreshJobs } = useFetch<{ jobs: Array<{ id: number, status: string, error: string | null }> }>(() => `/api/work-boards/${failedId.value ?? 'none'}`, { immediate: false, server: false, watch: false })
+watch(failedId, (id) => {
+  if (id) void refreshJobs()
+}, { immediate: true })
+const failedJob = computed(() => failedJobs.value?.jobs.find(j => j.status === 'failed') ?? null)
+const retryBusy = ref(false)
+async function retryJob() {
+  if (!failedJob.value) return
+  retryBusy.value = true
+  await post('/api/work-boards', { action: 'retry', job: failedJob.value.id })
+  retryBusy.value = false
+}
 const lastBoard = ref<string | undefined>(undefined)
 watch(currentBoard, (b) => {
   if (b) lastBoard.value = b.id
@@ -696,9 +710,23 @@ const LEGEND = [
               color="danger"
               appearance="subtle"
               heading="The board could not be built"
-              :description="currentBoard.error ?? 'No reason was given.'"
+              :description="currentBoard.error ?? failedJob?.error ?? 'No reason was given.'"
               data-testid="work-board-error"
-            />
+            >
+              <template
+                v-if="failedJob"
+                #actions
+              >
+                <PDSButton
+                  size="sm"
+                  appearance="outlined"
+                  :disabled="retryBusy"
+                  @click="retryJob"
+                >
+                  Try again
+                </PDSButton>
+              </template>
+            </PDSCallout>
             <p
               v-if="showReviewsHint && reviewView"
               class="pointer-events-auto rounded-full border border-border bg-surface px-3 py-1 text-sm shadow-sm"

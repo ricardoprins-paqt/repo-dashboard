@@ -24,6 +24,10 @@ export interface InboxItem {
   title: string
   body: string
   options: string[]
+  /** What the item is about, as a key: a PR ("org/repo#12"), "T-3", "I-4", "topic:charts" or "board:x". Set by the session or by hand. */
+  about?: string | null
+  /** The topic (its id) the item belongs to. */
+  topic?: string | null
   anchors: InboxAnchor[]
   status: ItemStatus
   answer: string | null

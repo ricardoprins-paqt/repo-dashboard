@@ -44,6 +44,43 @@ describe('the PRs of a board\'s rules', () => {
   })
 })
 
+describe('items name their own place', () => {
+  const prs = [apiPr('o/a', 1), apiPr('o/b', 2)]
+  const boards = [board('prs', { shape: 'pr-graph', include: { repos: ['o/a'] } }), board('t', { shape: 'topics', include: { topics: ['charts'] } }), board('decisions', { shape: 'decisions' })]
+  const topics = [topic('charts', { boards: ['t'] })]
+
+  it('shows an item about a PR as a row on that PR, waiting for Ricardo, and leaves it out of "Not tied"', () => {
+    const t = task(1, [{ id: 7, kind: 'review', status: 'open', title: 'Look at it', about: 'o/a#1', severity: 'critical' }])
+    const { boards: built, untied } = build(boards, prs, { topics, tasks: [t] })
+    const node = built[0]!.nodes.find(n => n.id === 'pr:o/a#1@prs')!
+    expect(node).toMatchObject({ waitsForYou: true, critical: true, items: [{ id: 7 }] })
+    expect(built[0]!.board.waiting).toBe(1)
+    expect(untied.nodes.some(n => n.kind === 'item')).toBe(false)
+  })
+
+  it('shows an item of a topic (topic, or about topic:<id>) on the topic, and in the decisions under that topic', () => {
+    const t = task(1, [{ id: 8, kind: 'decision', status: 'open', title: 'A', topic: 'charts' }, { id: 9, kind: 'decision', status: 'open', title: 'B', about: 'topic:charts' }])
+    const { boards: built, untied } = build(boards, prs, { topics, tasks: [t] })
+    const lead = built[1]!.nodes.find(n => n.id === 'group:t:charts')!
+    expect(lead.items.map(i => i.id)).toEqual([8, 9])
+    expect(lead).toMatchObject({ waitsForYou: true, waiting: 2 })
+    expect(built[2]!.edges.filter(e => e.source === 'group:decisions:charts')).toHaveLength(2)
+    expect(untied.nodes.some(n => n.kind === 'item')).toBe(false)
+  })
+
+  it('follows an item about another item or a task one step, and keeps answered items on the PR, greyed', () => {
+    const t = task(1, [
+      { id: 10, kind: 'question', status: 'open', title: 'On PR', about: 'o/a#1' },
+      { id: 11, kind: 'question', status: 'open', title: 'About the other', about: 'I-10' },
+      { id: 12, kind: 'decision', status: 'answered', title: 'Done', about: 'o/a#1', answer: 'Yes', answered_at: day(1) },
+    ])
+    const { boards: built } = build(boards, prs, { topics, tasks: [t] })
+    const node = built[0]!.nodes.find(n => n.id === 'pr:o/a#1@prs')!
+    expect(node.items.map(i => i.id)).toEqual([10, 11, 12])
+    expect(node.items[2]!.done).toMatchObject({ text: 'Yes' })
+  })
+})
+
 describe('the boards from the database', () => {
   it('builds a pr-graph board with finished PRs greyed in their place, and counts only what is open', () => {
     const prs = [apiPr('o/a', 1, { head: 'feature/base', state: 'MERGED', merged_at: day(2), merged_by: 'jenny' }), apiPr('o/a', 2, { base: 'feature/base' })]

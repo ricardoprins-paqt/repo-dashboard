@@ -46,6 +46,8 @@ export interface BoardInput {
   conflicts?: Array<[string, string]>
   /** What "Not for me" hid, by node id, with the hideStamp it had then. */
   hidden?: ReadonlyMap<string, string>
+  /** Open and recently finished items by the PR they are about (`about: org/repo#n`): rows on the PR's node. */
+  prItems?: ReadonlyMap<string, InboxItem[]>
   /** Finished work stays, greyed, when it finished after this time (epoch ms): merged and closed PRs, answered items. */
   doneSince?: number
   /** Lead nodes that are not repos (topics, projects): made by the caller; `leadOf` says which one a PR hangs under. */
@@ -88,6 +90,12 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
     if (nodes.has(id)) return id
     const mine = me !== null && info.author?.toLowerCase() === me
     const changes = info.reviewDecision === 'CHANGES_REQUESTED'
+    const rows = (input.prItems?.get(info.key) ?? []).filter((i) => {
+      if (i.status === 'open') return true
+      const d = itemDone(i)
+      return d !== null && Date.parse(d.at) >= doneSince
+    })
+    const waitingRows = rows.filter(i => i.status === 'open' && i.needs_you)
     nodes.set(id, base({
       id,
       board: def.id,
@@ -101,7 +109,9 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       external,
       done: info.state === 'OPEN' ? null : { at: info.doneAt ?? '', what: info.state === 'MERGED' ? 'Merged' : 'Closed', note: info.state === 'MERGED' && info.mergedBy ? `by ${info.mergedBy}` : null },
       // His own PR waits for him when changes are requested; a colleague's when his review is asked.
-      waitsForYou: info.state !== 'OPEN' ? false : mine ? changes : info.reviewRequested,
+      items: rows.map(itemRow),
+      critical: waitingRows.some(i => i.severity === 'critical'),
+      waitsForYou: info.state !== 'OPEN' ? false : waitingRows.length > 0 || (mine ? changes : info.reviewRequested),
       hideStamp: `${info.state}|${info.isDraft}|${info.reviewRequested}|${info.reviewDecision ?? ''}`,
       url: info.url,
       links: [{ label: `${shortRepo(info.repo)} #${info.number}`, url: info.url, route: null }],
@@ -292,7 +302,7 @@ export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: W
     .sort((a, b) => Number(a.item.status !== 'open') - Number(b.item.status !== 'open') || (a.item.status === 'open' ? a.item.created.localeCompare(b.item.created) : (itemDone(b.item)!.at).localeCompare(itemDone(a.item)!.at)))
   const topicOfPr = (key: string): WorkGroupDef | undefined => groups.find(g => (g.prs ?? []).includes(key) || (g.repos ?? []).includes(key.split('#')[0]!))
   for (const { task, item } of rows) {
-    const named = [...new Set((item.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).filter((k): k is string => k !== null))]
+    const named = [...new Set([...(item.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)), item.about && /^[\w.-]+\/[\w.-]+#\d+$/.test(item.about) ? item.about : null].filter((k): k is string => k !== null))]
     const topic = groups.find(g => (g.items ?? []).includes(item.id)) ?? named.map(topicOfPr).find(Boolean)
     const repo = task.repo ?? named[0]?.split('#')[0] ?? null
     const lead = topic ? { id: `group:${def.id}:${topic.id}`, title: topic.title, hint: topic.hint ?? null } : repo ? { id: `repo:${def.id}:${repo}`, title: repo.split('/').pop() ?? repo, hint: null } : { id: `group:${def.id}:other`, title: 'Other', hint: null }
@@ -333,7 +343,9 @@ export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: W
  * a PR on a board; and open PRs (his, his review requests, colleagues' in followed repos) that are on no board. Each carries what
  * "attach to a topic" needs (`attach`), so nothing disappears without a place.
  */
-export function buildUntiedBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>, tiedPrs: ReadonlySet<string>, candidatePrs: string[]): { nodes: WorkNode[], edges: WorkEdge[] } {
+export function buildUntiedBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>, tiedPrs: ReadonlySet<string>, candidatePrs: string[], prItems: ReadonlyMap<string, InboxItem[]> = new Map()): { nodes: WorkNode[], edges: WorkEdge[] } {
+  // An item about a PR that is on a board shows on that PR.
+  const onBoardPr = new Set([...prItems].filter(([key]) => tiedPrs.has(key)).flatMap(([, list]) => list.map(i => i.id)))
   const nodes: WorkNode[] = []
   const edges: WorkEdge[] = []
   const listed = new Set(groups.flatMap(g => g.items ?? []))
@@ -345,7 +357,7 @@ export function buildUntiedBoard(def: BoardDef, tasks: InboxTask[], groups: Work
   const itemsLead = lead('items', 'Items without a topic', 'They name no PR on a board and no topic lists them')
   const prsLead = lead('prs', 'PRs on no board', 'Open PRs no board or topic claims')
   const rows = tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(task => (task.items ?? [])
-    .filter(i => i.status === 'open' && i.kind !== 'fyi' && i.needs_you && !listed.has(i.id))
+    .filter(i => i.status === 'open' && i.kind !== 'fyi' && i.needs_you && !listed.has(i.id) && !onBoardPr.has(i.id))
     .filter((i) => {
       const named = (i.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url))
       return ![...named, ...taskPrKeys(task)].some(k => k !== null && tiedPrs.has(k))

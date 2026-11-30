@@ -452,3 +452,20 @@ test('boards from the database: finished work is greyed, a new board is asked fo
   await expect(changes).toContainText('Large')
   await expect(changes).toContainText('(from older data)')
 })
+
+test('a board whose AI job failed says why and runs the job again', async ({ page }) => {
+  const posts: Array<Record<string, unknown>> = []
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: { ...workTreeFixture, source: 'database', boards: [{ id: 'broken', title: 'Broken board', hint: '', pinned: false, status: 'error', error: 'The AI gave no JSON', definition: { shape: 'topics' }, prs: 0, waiting: 0 }], groups: [], nodes: [], edges: [] },
+  }))
+  await page.route('**/api/work-boards/broken', route => route.fulfill({ json: { jobs: [{ id: 41, kind: 'board.create', status: 'failed', error: 'The AI gave no JSON', cost: 0.1, created: '', finished: '' }] } }))
+  await page.route('**/api/work-boards', (route) => {
+    posts.push(route.request().postDataJSON() as Record<string, unknown>)
+    return route.fulfill({ json: { job: { id: 42 } } })
+  })
+  await page.goto('/work-tree')
+  const notice = page.getByTestId('work-board-error')
+  await expect(notice).toContainText('The AI gave no JSON')
+  await notice.getByRole('button', { name: 'Try again' }).click()
+  await expect.poll(() => posts[0]).toEqual({ action: 'retry', job: 41 })
+})

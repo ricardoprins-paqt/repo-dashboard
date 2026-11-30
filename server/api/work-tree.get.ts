@@ -2,9 +2,10 @@ import type { InboxOverview } from '#shared/types/inbox'
 import type { CardsResponse } from '#shared/types/focus'
 import type { WorkBoard, WorkHidden, WorkNode, WorkEdge, WorkPrInfo, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
 import { fetchViewer } from '../lib/github'
-import { buildWorkTree, prKey, taskPrKeys } from '../lib/work-tree'
-import { buildPrBoard, MINE_BOARD, OTHERS_BOARD, PDS_ORG } from '../lib/work-boards'
-import { cachedViewer, fetchPrs, fetchStackParents, searchWork } from '../lib/work-tree-prs'
+import { buildWorkTree, cardOf, prKey, taskPrKeys } from '../lib/work-tree'
+import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, MINE_BOARD, OTHERS_BOARD, PDS_ORG } from '../lib/work-boards'
+import { DECISIONS_BOARD, GROUP_BOARDS } from '../lib/work-groups'
+import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } from '../lib/work-tree-prs'
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
 
@@ -28,13 +29,16 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     let githubError: string | undefined
     const prs = new Map<string, WorkPrInfo>()
     let boardViewer: string | null = null
+    let repoHits = new Map<string, string[]>()
     let github: WorkSearch = { reviews: [], requested: [], drafts: [], mine: [] }
     try {
       const viewer = await cachedViewer(fetchViewer)
       boardViewer = viewer
       // GitHub as a second source: what waits for his review and his own open PRs, besides what the tasks mention.
       github = await searchWork(viewer, Date.now(), undefined, settings.followedRepos)
-      const wanted = [...new Set([...keys, ...github.reviews, ...github.requested, ...github.drafts, ...github.mine])]
+      repoHits = await searchRepoPrs(settings.groups.filter(g => g.boards.some(b => GROUP_BOARDS.some(d => d.id === b))).flatMap(g => (g.repos ?? []).map(repo => ({ repo, label: g.label }))))
+      const groupKeys = [...settings.groups.flatMap(g => g.prs ?? []), ...[...repoHits.values()].flat()]
+      const wanted = [...new Set([...keys, ...groupKeys, ...github.reviews, ...github.requested, ...github.drafts, ...github.mine])]
       const { prs: found, failedRepos } = await fetchPrs(wanted, viewer)
       for (const [k, v] of found) prs.set(k, v)
       for (const parent of await fetchStackParents(prs.values(), viewer)) prs.set(parent.key, parent)
@@ -54,7 +58,17 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
       { def: MINE_BOARD, ...buildPrBoard(MINE_BOARD, github.mine.filter(inPds), boardInput) },
       { def: OTHERS_BOARD, ...buildPrBoard(OTHERS_BOARD, [...github.reviews, ...github.drafts, ...github.requested].filter(inPds), boardInput) },
     ]
-    const boards: WorkBoard[] = boardsBuilt.map(({ def, nodes }) => ({ id: def.id, title: def.title, hint: def.hint, prs: nodes.filter(n => n.kind === 'pr').length, waiting: nodes.filter(n => n.kind === 'pr' && n.waitsForYou).length }))
+    const cardPrs = new Map<number, string[]>()
+    for (const t of tasks.filter(t => t.status !== 'done' && t.status !== 'dropped')) {
+      const card = cardOf(t)
+      if (card !== null) cardPrs.set(card, [...(cardPrs.get(card) ?? []), ...taskPrKeys(t)])
+    }
+    const items = new Map(tasks.flatMap(t => (t.items ?? []).map(i => [i.id, i] as const)))
+    for (const def of GROUP_BOARDS) {
+      boardsBuilt.push({ def, ...buildGroupBoard(def, { ...boardInput, groups: settings.groups, repoHits, cardPrs, items }, def.id === 'maintenance') })
+    }
+    boardsBuilt.push({ def: DECISIONS_BOARD, ...buildDecisionsBoard(DECISIONS_BOARD, tasks, settings.groups, prs), hiddenIds: [] })
+    const boards: WorkBoard[] = boardsBuilt.map(({ def, nodes }) => ({ id: def.id, title: def.title, hint: def.hint, prs: nodes.filter(n => n.kind === 'pr' || n.kind === 'item').length, waiting: nodes.filter(n => (n.kind === 'pr' || n.kind === 'item') && n.waitsForYou).length }))
     const boardsHidden = boardsBuilt.flatMap(b => b.hiddenIds)
     const boardNodes: WorkNode[] = boardsBuilt.flatMap(b => b.nodes)
     const boardEdges: WorkEdge[] = boardsBuilt.flatMap(b => b.edges)
@@ -66,9 +80,9 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
       return [rest]
     })
     const { hiddenIds: _ids, ...graph } = tree
-    return { available: true, ...graph, nodes: [...boardNodes, ...graph.nodes], edges: [...boardEdges, ...graph.edges], boards, scope, ...(githubError ? { githubError } : {}), followedRepos: settings.followedRepos, hidden, generatedAt }
+    return { available: true, ...graph, nodes: [...boardNodes, ...graph.nodes], edges: [...boardEdges, ...graph.edges], boards, groups: settings.groups, scope, ...(githubError ? { githubError } : {}), followedRepos: settings.followedRepos, hidden, generatedAt }
   }
   catch (e) {
-    return { available: false, error: `The status service does not answer (${(e as Error).message})`, nodes: [], edges: [], boards: [], scope, hiddenWaiting: 0, followedRepos: settings.followedRepos, hidden: [], generatedAt }
+    return { available: false, error: `The status service does not answer (${(e as Error).message})`, nodes: [], edges: [], boards: [], groups: settings.groups, scope, hiddenWaiting: 0, followedRepos: settings.followedRepos, hidden: [], generatedAt }
   }
 })

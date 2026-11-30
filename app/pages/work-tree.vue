@@ -68,11 +68,13 @@ onMounted(() => {
 })
 
 interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean, board?: boolean, hiddenCount?: number }
-const views = computed<ViewOption[]>(() => [
-  ...(graph.value.boards ?? []).map(b => ({ id: `board:${b.id}`, label: b.title, tasks: b.prs, waiting: b.waiting, muted: false, reviews: false, board: true })),
-  ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
-  { id: 'all', label: 'All', tasks: new Set(graph.value.nodes.flatMap(n => n.sessions.map(t => t.id))).size, waiting: waiting.value, muted: false, reviews: false },
-])
+// The boards; without any (the page's own fixtures) the cards are the views.
+const views = computed<ViewOption[]>(() => ((graph.value.boards ?? []).length
+  ? graph.value.boards.map(b => ({ id: `board:${b.id}`, label: b.title, tasks: b.prs, waiting: b.waiting, muted: false, reviews: b.id === 'others-pds', board: true }))
+  : [
+      ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
+      { id: 'all', label: 'All', tasks: new Set(graph.value.nodes.flatMap(n => n.sessions.map(t => t.id))).size, waiting: waiting.value, muted: false, reviews: false },
+    ]))
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
   // "Hidden" is opened from the menu of the header, not listed with the views.
@@ -138,6 +140,33 @@ async function post(url: string, body: Record<string, unknown>) {
 provide('workTreeHide', (n: WorkNode) => void post('/api/work-tree/hide', { id: n.id, stamp: n.hideStamp, kind: n.status === 'repo' ? 'repo' : n.kind, title: n.title, url: n.url, route: n.route }))
 const showAgain = (id: string) => post('/api/work-tree/unhide', { id })
 const settingsOpen = ref(false)
+// The topics, projects and features the boards are built from: edited here as JSON, checked and kept by the server.
+const groupsOpen = ref(false)
+const groupsText = ref('')
+const groupsError = ref<string | null>(null)
+watch(groupsOpen, (open) => {
+  if (open) groupsText.value = JSON.stringify(graph.value.groups ?? [], null, 2)
+  groupsError.value = null
+})
+async function saveGroups() {
+  groupsError.value = null
+  let groups: unknown
+  try {
+    groups = JSON.parse(groupsText.value)
+  }
+  catch (e) {
+    groupsError.value = `Not valid JSON: ${(e as Error).message}`
+    return
+  }
+  try {
+    await $fetch('/api/work-tree/groups', { method: 'POST', body: { groups }, headers: { 'X-LSS-Action': '1' } })
+    groupsOpen.value = false
+    await refresh()
+  }
+  catch (e) {
+    groupsError.value = (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? (e as Error).message
+  }
+}
 const newRepo = ref('')
 const followed = computed(() => graph.value.followedRepos)
 const saveRepos = (repos: string[]) => post('/api/work-tree/settings', { followedRepos: repos })
@@ -243,10 +272,12 @@ const miniMapColor = (node: Node<WorkNode | LayoutGroup>) => {
 
 const menuItems = computed(() => [
   { id: 'followed', label: `Followed repos (${followed.value.length})`, icon: 'lucide:git-pull-request' },
+  { id: 'groups', label: 'Topics and projects', icon: 'lucide:layers' },
   { id: 'hidden', label: `Hidden (${graph.value.hidden.length})`, icon: 'lucide:eye-off' },
 ])
 function onMenu(id: string) {
   if (id === 'followed') settingsOpen.value = !settingsOpen.value
+  else if (id === 'groups') groupsOpen.value = !groupsOpen.value
   else if (id === 'hidden') choose('hidden')
 }
 
@@ -287,6 +318,7 @@ const LEGEND = [
         data-testid="work-tree-toolbar"
       >
         <div
+          v-if="!(graph.boards ?? []).length"
           class="flex shrink-0 gap-1"
           role="group"
           aria-label="Which work to show"
@@ -460,6 +492,56 @@ const LEGEND = [
               </button>
             </p>
           </div>
+
+          <aside
+            v-if="groupsOpen"
+            class="absolute right-3 top-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[min(40rem,calc(100%-1.5rem))] flex-col gap-2 rounded-lg border border-border bg-surface p-3 shadow-lg"
+            aria-label="Topics and projects"
+            data-testid="work-tree-groups"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <p class="text-sm">
+                What the boards are built from: per topic or project its boards, repos (with a label), PRs, focus cards, inbox items and documents.
+              </p>
+              <PDSButton
+                size="sm"
+                appearance="plain"
+                square
+                @click="groupsOpen = false"
+              >
+                <PDSIcon
+                  name="lucide:x"
+                  size="16"
+                />
+                <span class="sr-only">Close</span>
+              </PDSButton>
+            </div>
+            <label
+              class="sr-only"
+              for="work-tree-groups-json"
+            >Topics and projects as JSON</label>
+            <textarea
+              id="work-tree-groups-json"
+              v-model="groupsText"
+              class="min-h-64 flex-1 rounded border border-border bg-background p-2 font-mono text-xs"
+              spellcheck="false"
+            />
+            <p
+              v-if="groupsError"
+              role="alert"
+              class="text-sm text-danger-text"
+            >
+              {{ groupsError }}
+            </p>
+            <div>
+              <PDSButton
+                size="sm"
+                @click="saveGroups"
+              >
+                Save
+              </PDSButton>
+            </div>
+          </aside>
 
           <aside
             v-if="settingsOpen"

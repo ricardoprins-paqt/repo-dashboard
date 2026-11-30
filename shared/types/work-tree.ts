@@ -3,7 +3,7 @@
  * and a repo to its PRs in the order the work goes. Inbox items and tasks are not nodes: they show on the PR or repo they are about.
  */
 
-export type WorkNodeKind = 'card' | 'repo' | 'pr'
+export type WorkNodeKind = 'card' | 'repo' | 'pr' | 'group' | 'item'
 
 /** An open item that waits for Ricardo, shown as a row on the PR, repo or card it is about. */
 export interface WorkNodeItem {
@@ -127,6 +127,29 @@ export interface WorkSettings {
   followedRepos: string[]
 }
 
+/**
+ * A lead node of a board that is not a repo: a research topic, a client project, a feature. What belongs to it is listed here
+ * (the data file of the dashboard, editable from the page) or found by GitHub (the repos, with a base branch for the lab loop).
+ */
+export interface WorkGroupDef {
+  id: string
+  /** The boards it is a lead node on. */
+  boards: string[]
+  title: string
+  /** One line: what it is. */
+  hint?: string
+  /** Every open PR of these repos ("org/repo") belongs to it, only those with this label when `label` is given (the lab loop's `lab`). */
+  repos?: string[]
+  label?: string
+  /** PRs ("org/repo#123"). */
+  prs?: string[]
+  /** Focus cards (their numbers): the PRs of their tasks belong to it. */
+  cards?: number[]
+  /** Inbox items (their numbers) that are open decisions or questions about it. */
+  items?: number[]
+  docs?: Array<{ label: string, url: string }>
+}
+
 /** A board: a graph of PRs (or of what belongs together) that answers one question. */
 export interface WorkBoard {
   id: string
@@ -144,6 +167,8 @@ export interface WorkTreeResponse {
   nodes: WorkNode[]
   edges: WorkEdge[]
   boards: WorkBoard[]
+  /** What the topic and project boards are built from (the data file). */
+  groups: WorkGroupDef[]
   scope: WorkScope
   /** Parked tasks left out of the "active" scope that still wait for Ricardo (an open decision, question or review). */
   hiddenWaiting: number

@@ -287,3 +287,17 @@ export async function cachedViewer(fetchViewer: () => Promise<string | null>): P
   if (login) viewerCache = { at: Date.now(), login }
   return login
 }
+
+/**
+ * The open PRs of repos, without bots, as PR keys: "org/repo|label" to keys (the label is part of the key when given, for the
+ * lab loop's `lab`). One search per repo, kept for three minutes.
+ */
+export async function searchRepoPrs(wanted: Array<{ repo: string, label?: string | undefined }>, run: SearchRunner = ghSearch): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  const unique = [...new Map(wanted.map(w => [`${w.repo}|${w.label ?? ''}`, w])).entries()]
+  await pool(unique, CONCURRENCY, async ([id, { repo, label }]) => {
+    const hits = await run({ key: `repo:${id}`, flags: ['--repo', repo, ...(label ? ['--label', label] : [])] })
+    out.set(id, hits.filter(h => !isBot(h)).map(keyOf))
+  })
+  return out
+}

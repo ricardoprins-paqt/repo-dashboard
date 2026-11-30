@@ -1,5 +1,6 @@
-import type { WorkEdge, WorkEdgeKind, WorkNode, WorkPrInfo } from '../../shared/types/work-tree.ts'
-import { isBaseBranch } from './work-tree.ts'
+import type { WorkEdge, WorkEdgeKind, WorkNode, WorkPrInfo, WorkGroupDef, WorkLink } from '../../shared/types/work-tree.ts'
+import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
+import { isBaseBranch, prKey, taskPrKeys, workRank } from './work-tree.ts'
 
 /** The PR boards Ricardo asked for: a graph of PRs that answers one question. */
 export interface BoardDef {
@@ -45,6 +46,11 @@ export interface BoardInput {
   conflicts?: Array<[string, string]>
   /** What "Not for me" hid, by node id, with the hideStamp it had then. */
   hidden?: ReadonlyMap<string, string>
+  /** Lead nodes that are not repos (topics, projects): made by the caller; `leadOf` says which one a PR hangs under. */
+  leads?: WorkNode[]
+  leadOf?: (key: string) => string | undefined
+  /** Within a lead, PRs without a parent follow the kind of work: CI repair, backend, frontend, evidence. */
+  orderByWork?: boolean
 }
 
 const shortRepo = (repo: string) => repo.split('/')[1] ?? repo
@@ -97,6 +103,7 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
     return id
   }
 
+  for (const lead of input.leads ?? []) nodes.set(lead.id, lead)
   for (const key of new Set(keys)) {
     const info = open(key)
     if (info) add(info, false)
@@ -135,15 +142,34 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
   }
   for (const [a, b] of input.conflicts ?? []) relation(b, a)
 
-  // Lead nodes: a PR without a parent hangs under the node of its repo.
-  for (const n of [...nodes.values()]) {
-    if (parentOf.has(n.id) || relied.has(n.id)) continue
-    const repo = n.id.slice(3, n.id.lastIndexOf('@')).split('#')[0]!
+  // Lead nodes: a PR without a parent hangs under its lead (a topic or project) or else under the node of its repo. With
+  // `orderByWork`, the PRs of one lead follow the kind of work: CI repair, then backend, frontend and evidence.
+  const leadIdOf = (n: WorkNode): string => {
+    const key = n.id.slice(3, n.id.lastIndexOf('@'))
+    const lead = input.leadOf?.(key)
+    if (lead && nodes.has(lead)) return lead
+    // A PR nobody claims (a stack parent) goes with the PR that is branched from it.
+    const child = [...edges.values()].find(e => e.source === n.id && e.kind === 'stacked')
+    if (child && nodes.has(child.target) && input.leads?.length) return leadIdOf(nodes.get(child.target)!)
+    const repo = key.split('#')[0]!
     const repoId = `repo:${def.id}:${repo}`
     if (!nodes.has(repoId)) {
       nodes.set(repoId, base({ id: repoId, board: def.id, kind: 'repo', title: shortRepo(repo), subtitle: repo.split('/')[0] ?? null, status: 'repo', hideStamp: 'group', url: `https://github.com/${repo}/pulls` }))
     }
-    edge(repoId, n.id, 'structure')
+    return repoId
+  }
+  const leadless = [...nodes.values()].filter(n => n.kind === 'pr' && !parentOf.has(n.id) && !relied.has(n.id))
+  const byLead = new Map<string, WorkNode[]>()
+  for (const n of leadless) byLead.set(leadIdOf(n), [...(byLead.get(leadIdOf(n)) ?? []), n])
+  for (const [lead, list] of byLead) {
+    const rank = (n: WorkNode) => (input.orderByWork ? workRank(input.prs.get(n.id.slice(3, n.id.lastIndexOf('@')))) : null)
+    const ranked = list.filter(n => rank(n) !== null).sort((a, b) => rank(a)! - rank(b)! || (a.since ?? '').localeCompare(b.since ?? ''))
+    const chain = new Set(ranked.map(rank)).size >= 2
+    for (const n of list) {
+      const r = rank(n)
+      const before = chain && r !== null ? ranked.filter(x => rank(x)! < r).at(-1) : undefined
+      edge(before ? before.id : lead, n.id, 'structure')
+    }
   }
 
   // "Not for me": hidden PRs and repos stay out while they have the stamp they had when hidden; what hung under them hangs on.
@@ -165,14 +191,14 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
   }
   for (const id of gone) nodes.delete(id)
   for (const e of [...edges.values()]) if (gone.has(e.source) || gone.has(e.target)) edges.delete(e.id)
-  // A repo without a PR left has nothing to show.
+  // A repo without a PR left has nothing to show (a topic or project stays: it has its documents and decisions).
   for (const n of [...nodes.values()]) {
     if (n.kind === 'repo' && ![...edges.values()].some(e => e.source === n.id)) nodes.delete(n.id)
   }
 
   // Per repo: how many PRs and how many wait for Ricardo.
   for (const n of nodes.values()) {
-    if (n.kind !== 'repo') continue
+    if (n.kind !== 'repo' && n.kind !== 'group') continue
     const under = [...edges.values()].filter(e => e.source === n.id).map(e => nodes.get(e.target)!)
     const all = new Set<WorkNode>()
     const walk = (x: WorkNode) => {
@@ -181,9 +207,105 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       for (const e of edges.values()) if (e.source === x.id) walk(nodes.get(e.target)!)
     }
     for (const x of under) walk(x)
-    n.prs = all.size
-    n.waiting = [...all].filter(x => x.waitsForYou).length
+    n.prs = [...all].filter(x => x.kind === 'pr').length
+    n.waiting = n.items.length + [...all].filter(x => x.waitsForYou).length
   }
 
   return { nodes: [...nodes.values()].sort((a, b) => Number(a.kind === 'pr') - Number(b.kind === 'pr')), edges: [...edges.values()], hiddenIds }
+}
+
+/** A topic or project as a lead node: its documents as links, its open decisions as rows. */
+function leadNode(def: BoardDef, group: WorkGroupDef, items: Map<number, InboxItem>): WorkNode {
+  const rows = (group.items ?? []).map(id => items.get(id)).filter((i): i is InboxItem => i !== undefined && i.status === 'open')
+  return base({
+    id: `group:${def.id}:${group.id}`,
+    board: def.id,
+    kind: 'group',
+    title: group.title,
+    subtitle: group.hint ?? null,
+    status: 'topic',
+    hideStamp: 'group',
+    waitsForYou: rows.length > 0,
+    critical: rows.some(i => i.severity === 'critical'),
+    items: rows.map(i => ({ id: i.id, kind: i.kind, title: i.title, critical: i.severity === 'critical', route: `/inbox#I-${i.id}` })),
+    links: [
+      ...(group.docs ?? []).map((d): WorkLink => ({ label: d.label, url: d.url, route: null })),
+      ...(group.repos ?? []).map((r): WorkLink => ({ label: r.split('/')[1] ?? r, url: `https://github.com/${r}/pulls`, route: null })),
+    ],
+  })
+}
+
+export interface GroupBoardInput extends Omit<BoardInput, 'leads' | 'leadOf'> {
+  groups: WorkGroupDef[]
+  /** Open PRs found per repo (and label): "org/repo|label" to PR keys. */
+  repoHits: Map<string, string[]>
+  /** The PRs of the open tasks of each focus card. */
+  cardPrs: Map<number, string[]>
+  /** Open inbox items by number, for the decisions shown on a lead. */
+  items: Map<number, InboxItem>
+}
+
+/** The search key for the PRs of a repo, with a label when the group names one. */
+export const repoHitKey = (repo: string, label?: string) => `${repo}|${label ?? ''}`
+
+/**
+ * A board whose lead nodes are topics, projects or features: what belongs to each is in the data file (PRs, repos, the base branch of
+ * the lab loop, the tasks of a focus card). A PR belongs to the first lead that claims it; PRs nobody claims are not on the board.
+ */
+export function buildGroupBoard(def: BoardDef, input: GroupBoardInput, orderByWork = false): ReturnType<typeof buildPrBoard> {
+  const groups = input.groups.filter(g => g.boards.includes(def.id))
+  const owner = new Map<string, string>()
+  for (const g of groups) {
+    const keys = [...(g.prs ?? []), ...(g.repos ?? []).flatMap(r => input.repoHits.get(repoHitKey(r, g.label)) ?? []), ...(g.cards ?? []).flatMap(c => input.cardPrs.get(c) ?? [])]
+    for (const key of keys) if (!owner.has(key)) owner.set(key, `group:${def.id}:${g.id}`)
+  }
+  const result = buildPrBoard(def, [...owner.keys()], { ...input, leads: groups.map(g => leadNode(def, g, input.items)), leadOf: key => owner.get(key), orderByWork })
+  return result
+}
+
+/**
+ * The board of open decisions and questions: one lead per topic or repo, the items under it oldest first, each linked to the task and
+ * the PRs it blocks. An item belongs to the topic that lists it, else to the topic of a PR it names, else to the repo of its task.
+ */
+export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>): { nodes: WorkNode[], edges: WorkEdge[] } {
+  const nodes = new Map<string, WorkNode>()
+  const edges: WorkEdge[] = []
+  const rows = tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(task => (task.items ?? [])
+    .filter(i => i.status === 'open' && (i.kind === 'decision' || i.kind === 'question') && i.needs_you)
+    .map(item => ({ task, item })))
+    .sort((a, b) => a.item.created.localeCompare(b.item.created))
+  const topicOfPr = (key: string): WorkGroupDef | undefined => groups.find(g => (g.prs ?? []).includes(key) || (g.repos ?? []).includes(key.split('#')[0]!))
+  for (const { task, item } of rows) {
+    const named = [...new Set((item.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).filter((k): k is string => k !== null))]
+    const topic = groups.find(g => (g.items ?? []).includes(item.id)) ?? named.map(topicOfPr).find(Boolean)
+    const repo = task.repo ?? named[0]?.split('#')[0] ?? null
+    const lead = topic ? { id: `group:${def.id}:${topic.id}`, title: topic.title, hint: topic.hint ?? null } : repo ? { id: `repo:${def.id}:${repo}`, title: repo.split('/').pop() ?? repo, hint: null } : { id: `group:${def.id}:other`, title: 'Other', hint: null }
+    if (!nodes.has(lead.id)) nodes.set(lead.id, base({ id: lead.id, board: def.id, kind: 'group', title: lead.title, subtitle: lead.hint, status: 'topic', hideStamp: 'group' }))
+    const id = `item:${item.id}@${def.id}`
+    const blocks = [...new Set([...named, ...taskPrKeys(task)])].filter(k => (prs.get(k)?.state ?? 'OPEN') === 'OPEN').slice(0, 4)
+    nodes.set(id, base({
+      id,
+      board: def.id,
+      kind: 'item',
+      title: item.title,
+      subtitle: `${item.kind === 'question' ? 'Question' : 'Decision'} I-${item.id}${task.session ? ` · session ${task.session}` : ''}`,
+      since: item.created,
+      waitsForYou: true,
+      critical: item.severity === 'critical',
+      route: `/inbox#I-${item.id}`,
+      links: [
+        { label: `I-${item.id}`, url: null, route: `/inbox#I-${item.id}` },
+        { label: `Blocks: ${task.title.slice(0, 40)}`, url: null, route: `/inbox#task-${task.id}` },
+        ...blocks.map((k): WorkLink => ({ label: `${k.split('/')[1] ?? k}`, url: prs.get(k)?.url ?? `https://github.com/${k.split('#')[0]}/pull/${k.split('#')[1]}`, route: null })),
+      ],
+    }))
+    edges.push({ id: `${lead.id}->${id}`, source: lead.id, target: id, kind: 'structure' })
+  }
+  for (const n of nodes.values()) {
+    if (n.kind !== 'group') continue
+    const mine = edges.filter(e => e.source === n.id).map(e => nodes.get(e.target)!)
+    n.prs = mine.length
+    n.waiting = mine.length
+  }
+  return { nodes: [...nodes.values()].sort((a, b) => Number(a.kind === 'item') - Number(b.kind === 'item')), edges }
 }

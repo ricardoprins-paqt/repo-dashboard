@@ -269,3 +269,43 @@ test('fills the window: no page scroll, a toolbar of one line, the canvas takes 
   expect(layout.canvas.bottom).toBeLessThanOrEqual(layout.innerH + 1)
   expect(layout.canvas.height).toBeGreaterThan(layout.innerH * 0.4)
 })
+
+test('shows the boards, draft and ready PRs apart, and edits the topics and projects', async ({ page }) => {
+  const pr = (n: number, draft: boolean) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/api#${n}@mine-pds`, board: 'mine-pds', title: `${draft ? 'Draft' : 'Ready'} PR ${n}`, draft, url: `https://github.com/acme/api/pull/${n}`, links: [] })
+  const repo = { ...fixtureNode('repo:card:1:acme/api'), id: 'repo:mine-pds:acme/api', board: 'mine-pds' }
+  const posts: Array<Record<string, unknown>> = []
+  await page.route('**/api/work-tree**', async (route) => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON() as Record<string, unknown>)
+      return route.fulfill({ json: { groups: [] } })
+    }
+    return route.fulfill({
+      json: {
+        ...workTreeFixture,
+        boards: [{ id: 'mine-pds', title: 'My paqtdesign PRs', hint: '', prs: 2, waiting: 0 }, { id: 'others-pds', title: 'Others\' paqtdesign PRs', hint: '', prs: 0, waiting: 0 }],
+        groups: [{ id: 'g', boards: ['lab'], title: 'G' }],
+        nodes: [repo, pr(7, false), pr(8, true)],
+        edges: [{ id: 'a', source: repo.id, target: 'pr:acme/api#7@mine-pds', kind: 'structure' }, { id: 'b', source: repo.id, target: 'pr:acme/api#8@mine-pds', kind: 'structure' }],
+      },
+    })
+  })
+  await page.goto('/work-tree')
+  const buttons = page.getByTestId('work-tree-views').locator('button')
+  await expect(buttons).toHaveCount(2)
+  await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('.vue-flow__controls-fitview').click()
+  await expect(page.getByTestId('work-node-pr:acme/api#7@mine-pds')).toContainText('Ready')
+  await expect(page.getByTestId('work-node-pr:acme/api#8@mine-pds')).toContainText('Draft')
+  await expect(page.getByTestId('work-node-pr:acme/api#8@mine-pds')).toHaveClass(/work-node--draft/)
+  await expect(page.getByTestId('work-node-pr:acme/api#7@mine-pds')).not.toHaveClass(/work-node--draft/)
+
+  await openMenu(page, /Topics and projects/)
+  const panel = page.getByTestId('work-tree-groups')
+  await expect(panel.getByRole('textbox')).toHaveValue(/"id": "g"/)
+  await panel.getByRole('textbox').fill('not json')
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await expect(panel.getByRole('alert')).toContainText('Not valid JSON')
+  await panel.getByRole('textbox').fill('[]')
+  await panel.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => posts.at(-1)).toEqual({ groups: [] })
+})

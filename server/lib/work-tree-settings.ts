@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { WorkHidden } from '../../shared/types/work-tree.ts'
+import type { WorkGroupDef, WorkHidden } from '../../shared/types/work-tree.ts'
+import { cleanGroups, DEFAULT_GROUPS } from './work-groups.ts'
 
 /**
  * What the work tree page remembers for Ricardo, the same on every device: the repos whose colleague PRs always show, and what he
@@ -27,6 +28,8 @@ export interface StoredSettings {
   followedRepos: string[]
   hidden: Record<string, HiddenEntry>
   relations: PrRelation[]
+  /** Topics, projects and features the boards are built from; the starting list until the file has its own. */
+  groups: WorkGroupDef[]
 }
 
 export function settingsPath(): string {
@@ -57,6 +60,18 @@ export function cleanRelations(value: unknown): PrRelation[] {
   return value.filter((r): r is PrRelation => typeof r?.from === 'string' && typeof r?.to === 'string' && PR_KEY.test(r.from) && PR_KEY.test(r.to) && r.from !== r.to)
 }
 
+/** Groups from the file: those that are well formed, so one typo does not empty every board. */
+function cleanGroupsLoose(value: unknown[]): WorkGroupDef[] {
+  return value.flatMap((g) => {
+    try {
+      return cleanGroups([g])
+    }
+    catch {
+      return []
+    }
+  })
+}
+
 export function readSettings(file = settingsPath()): StoredSettings {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf-8')) as Partial<StoredSettings>
@@ -64,11 +79,12 @@ export function readSettings(file = settingsPath()): StoredSettings {
       followedRepos: Array.isArray(raw.followedRepos) ? cleanRepos(raw.followedRepos) : [...DEFAULT_FOLLOWED_REPOS],
       hidden: raw.hidden && typeof raw.hidden === 'object' ? raw.hidden : {},
       relations: cleanRelations(raw.relations),
+      groups: Array.isArray(raw.groups) ? cleanGroupsLoose(raw.groups) : DEFAULT_GROUPS,
     }
   }
   catch {
     // No file yet, or one that cannot be read: the defaults, and the next change writes a fresh file.
-    return { followedRepos: [...DEFAULT_FOLLOWED_REPOS], hidden: {}, relations: [] }
+    return { followedRepos: [...DEFAULT_FOLLOWED_REPOS], hidden: {}, relations: [], groups: DEFAULT_GROUPS }
   }
 }
 
@@ -82,6 +98,12 @@ export function writeSettings(settings: StoredSettings, file = settingsPath()): 
 
 export function setFollowedRepos(repos: unknown, file = settingsPath()): StoredSettings {
   const settings = { ...readSettings(file), followedRepos: cleanRepos(repos) }
+  writeSettings(settings, file)
+  return settings
+}
+
+export function setGroups(groups: unknown, file = settingsPath()): StoredSettings {
+  const settings = { ...readSettings(file), groups: cleanGroups(groups) }
   writeSettings(settings, file)
   return settings
 }

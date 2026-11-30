@@ -6,6 +6,8 @@ export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> 
   card: { width: 280, height: 128 },
   repo: { width: 280, height: 96 },
   pr: { width: 280, height: 128 },
+  group: { width: 280, height: 110 },
+  item: { width: 280, height: 128 },
 }
 
 export interface Size { width: number, height: number }

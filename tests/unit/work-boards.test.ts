@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { WorkPrInfo } from '../../shared/types/work-tree'
-import { buildPrBoard, MINE_BOARD, OTHERS_BOARD, reliesOn } from '../../server/lib/work-boards'
+import type { InboxItem, InboxTask } from '../../shared/types/inbox'
+import type { WorkGroupDef, WorkPrInfo } from '../../shared/types/work-tree'
+import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, MINE_BOARD, OTHERS_BOARD, reliesOn, repoHitKey } from '../../server/lib/work-boards'
+import { cleanGroups, DECISIONS_BOARD, DEFAULT_GROUPS, GROUP_BOARDS } from '../../server/lib/work-groups'
 
 function pr(repo: string, number: number, partial: Partial<WorkPrInfo> = {}): WorkPrInfo {
   return {
@@ -99,5 +101,108 @@ describe('a PR board', () => {
     const hidden = buildPrBoard(MINE_BOARD, [open.key], { prs: prs(open), viewer, hidden: new Map([[id(open.key), stamp]]) })
     expect(hidden.nodes).toEqual([])
     expect(hidden.hiddenIds).toEqual([id(open.key)])
+  })
+})
+
+let seq = 0
+function item(partial: Partial<InboxItem> = {}): InboxItem {
+  seq += 1
+  return {
+    id: 2000 + seq, task_id: 1, kind: 'decision', title: `Item ${seq}`, body: '', options: [], anchors: [], status: 'open', answer: null, answered_at: null, backlog: false,
+    delivered_at: null, delivered_to: null, snooze_until: null, note: null, source: 'cli', needs_you: true, severity: 'normal', card_id: null,
+    created: `2026-11-${String(10 + seq).padStart(2, '0')}T08:00:00Z`, updated: '2026-11-30T08:00:00Z', ...partial,
+  } as InboxItem
+}
+function task(id: number, partial: Partial<InboxTask> = {}): InboxTask {
+  return {
+    id, title: `Task ${id}`, asked: '', status: 'working', session: id, conversation: null, repo: null, branch: null, pr_url: null, links: [], handoff: '',
+    next: '', short: '', source: 'hook', needs_you: 0, created: '2026-11-29T08:00:00Z', updated: '2026-11-30T08:00:00Z', summarized_at: null, closed_note: null,
+    items: [], attachments: [], ...partial,
+  }
+}
+
+describe('a board of topics and projects', () => {
+  const def = GROUP_BOARDS.find(b => b.id === 'maintenance')!
+  const group = (id: string, partial: Partial<WorkGroupDef> = {}): WorkGroupDef => ({ id, boards: ['maintenance'], title: id, ...partial })
+  const base = { viewer: 'ricardo', repoHits: new Map<string, string[]>(), cardPrs: new Map<number, string[]>(), items: new Map<number, InboxItem>() }
+
+  it('hangs the PRs of a project\'s repos, listed PRs and the PRs of a card under their lead, the first lead that claims a PR wins', () => {
+    const a = pr('acme/pkmapp', 1)
+    const b = pr('acme/other', 2)
+    const c = pr('acme/third', 3)
+    const { nodes, edges } = buildGroupBoard(def, {
+      ...base,
+      prs: prs(a, b, c),
+      groups: [group('pk', { repos: ['acme/pkmapp'] }), group('mixed', { repos: ['acme/pkmapp'], prs: [b.key], cards: [7] }), group('other-board', { boards: ['lab'], prs: [c.key] })],
+      repoHits: new Map([[repoHitKey('acme/pkmapp'), [a.key]]]),
+      cardPrs: new Map([[7, [b.key, a.key]]]),
+    })
+    expect(nodes.filter(n => n.kind === 'group').map(n => n.id).sort()).toEqual(['group:maintenance:mixed', 'group:maintenance:pk'])
+    expect(edges.some(e => e.source === 'group:maintenance:pk' && e.target === id(a.key, 'maintenance'))).toBe(true)
+    expect(edges.some(e => e.source === 'group:maintenance:mixed' && e.target === id(b.key, 'maintenance'))).toBe(true)
+    expect(nodes.some(n => n.id === id(c.key, 'maintenance'))).toBe(false)
+  })
+
+  it('orders the PRs of a project by the kind of work, and shows a lead with documents and decisions even without PRs', () => {
+    const ci = pr('acme/pkmapp', 1, { title: 'chore: CI repair' })
+    const front = pr('acme/pkmapp', 2, { title: 'Frontend upgrade' })
+    const back = pr('acme/pkmapp', 3, { title: 'Backend upgrade' })
+    const decision = item({ severity: 'critical' })
+    const { nodes, edges } = buildGroupBoard(def, {
+      ...base,
+      prs: prs(front, ci, back),
+      items: new Map([[decision.id, decision]]),
+      groups: [group('pk', { prs: [front.key, ci.key, back.key], docs: [{ label: 'Plan', url: 'https://example.com/plan' }] }), group('empty', { items: [decision.id] })],
+    }, true)
+    const m = (k: string) => id(k, 'maintenance')
+    expect(edges.some(e => e.source === 'group:maintenance:pk' && e.target === m(ci.key))).toBe(true)
+    expect(edges.some(e => e.source === m(ci.key) && e.target === m(back.key))).toBe(true)
+    expect(edges.some(e => e.source === m(back.key) && e.target === m(front.key))).toBe(true)
+    expect(nodes.find(n => n.id === 'group:maintenance:pk')!.links).toMatchObject([{ label: 'Plan', url: 'https://example.com/plan' }])
+    expect(nodes.find(n => n.id === 'group:maintenance:empty')).toMatchObject({ waitsForYou: true, critical: true, waiting: 1, items: [{ id: decision.id }] })
+  })
+
+  it('puts the parent of a stack under the lead of its child', () => {
+    const parent = pr('acme/pkmapp', 1, { head: 'feature/base', author: 'jenny' })
+    const child = pr('acme/pkmapp', 2, { base: 'feature/base' })
+    const { edges, nodes } = buildGroupBoard(def, { ...base, prs: prs(parent, child), groups: [group('pk', { prs: [child.key] })] })
+    expect(edges.some(e => e.source === 'group:maintenance:pk' && e.target === id(parent.key, 'maintenance'))).toBe(true)
+    expect(nodes.some(n => n.kind === 'repo')).toBe(false)
+  })
+})
+
+describe('the board of decisions', () => {
+  it('has one lead per topic or repo with the open decisions and questions oldest first, each linked to what it blocks', () => {
+    const named = item({ title: 'Which size?', anchors: [{ type: 'pr', url: 'https://github.com/paqtdesign/paqt-ds/pull/325' }] })
+    const listed = item({ kind: 'question', title: 'Listed one' })
+    const inRepo = item({ title: 'Repo one' })
+    const fyi = item({ kind: 'fyi' })
+    const answered = item({ status: 'answered' })
+    const tasks = [task(1, { title: 'Do the thing', items: [named, fyi, answered] }), task(2, { repo: 'acme/app', items: [inRepo, listed] })]
+    const groups: WorkGroupDef[] = [{ id: 'vue-native', boards: ['vue-native'], title: 'Vue-native', prs: ['paqtdesign/paqt-ds#325'] }, { id: 'topic', boards: ['pds-research'], title: 'Topic', items: [listed.id] }]
+    const { nodes, edges } = buildDecisionsBoard(DECISIONS_BOARD, tasks, groups, prs(pr('paqtdesign/paqt-ds', 325)))
+    expect(nodes.filter(n => n.kind === 'item').map(n => n.route)).toEqual([`/inbox#I-${named.id}`, `/inbox#I-${listed.id}`, `/inbox#I-${inRepo.id}`])
+    expect(edges.some(e => e.source === 'group:decisions:vue-native' && e.target === `item:${named.id}@decisions`)).toBe(true)
+    expect(edges.some(e => e.source === 'group:decisions:topic' && e.target === `item:${listed.id}@decisions`)).toBe(true)
+    expect(edges.some(e => e.source === 'repo:decisions:acme/app' && e.target === `item:${inRepo.id}@decisions`)).toBe(true)
+    const links = nodes.find(n => n.id === `item:${named.id}@decisions`)!.links
+    expect(links.map(l => l.label)).toEqual([`I-${named.id}`, 'Blocks: Do the thing', 'paqt-ds#325'])
+    expect(links[1]).toMatchObject({ route: '/inbox#task-1' })
+  })
+})
+
+describe('the data file of topics and projects', () => {
+  it('starts with groups that are all valid and belong to existing boards', () => {
+    expect(cleanGroups(DEFAULT_GROUPS)).toHaveLength(DEFAULT_GROUPS.length)
+    const boards = new Set(GROUP_BOARDS.map(b => b.id))
+    for (const g of DEFAULT_GROUPS) for (const b of g.boards) expect(boards.has(b), `${g.id}: ${b}`).toBe(true)
+  })
+
+  it('names what is wrong instead of dropping a group quietly', () => {
+    expect(() => cleanGroups([{ id: 'a', boards: ['x'], title: 'A', prs: ['not a key'] }])).toThrow(/prs/)
+    expect(() => cleanGroups([{ id: 'a', boards: [], title: 'A' }])).toThrow(/board/)
+    expect(() => cleanGroups([{ id: 'a', boards: ['x'], title: 'A' }, { id: 'a', boards: ['x'], title: 'B' }])).toThrow(/twice/)
+    expect(() => cleanGroups([{ id: 'a', boards: ['x'], title: 'A', docs: [{ label: 'x', url: 'javascript:1' }] }])).toThrow(/docs/)
+    expect(cleanGroups([{ id: 'a', boards: ['x'], title: ' A ', repos: ['o/r'], cards: [3] }])[0]).toMatchObject({ title: 'A', repos: ['o/r'], cards: [3] })
   })
 })

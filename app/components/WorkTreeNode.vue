@@ -13,6 +13,8 @@ const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 
   card: { label: 'Card', color: undefined },
   repo: { label: 'Repo', color: undefined },
   pr: { label: 'PR', color: 'info' },
+  group: { label: 'Topic', color: undefined },
+  item: { label: 'Decision', color: 'warning' },
 }
 const ITEM_LABEL = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', fyi: 'FYI' } as const
 const ROWS_SHOWN = 3
@@ -27,8 +29,8 @@ const titleLink = computed<WorkLink>(() => ({ label: node.value.title, url: node
 const hasTitleLink = computed(() => titleLink.value.url !== null || titleLink.value.route !== null)
 const cardCounts = computed(() => {
   const n = node.value
-  if (n.kind === 'pr') return null
-  const things = n.kind === 'repo' || n.status === 'reviews' || n.status === 'mine'
+  if (n.kind === 'pr' || n.kind === 'item') return null
+  const things = n.kind === 'repo' || n.kind === 'group' || n.status === 'reviews' || n.status === 'mine'
     ? `${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
     : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'} · ${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
   return n.waiting ? `${things} · ${n.waiting} wait for you` : `${things} · nothing waits for you`

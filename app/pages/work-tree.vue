@@ -7,6 +7,7 @@ import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import type { WorkEdge, WorkNode, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
 import { layoutWorkTree, NODE_SIZE, roundedPath } from '~/utils/work-tree-layout'
+import type { LayoutGroup } from '~/utils/work-tree-layout'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
@@ -101,9 +102,17 @@ function treeOf(g: WorkTreeResponse, cardId: string): WorkTreeResponse {
 }
 const shown = computed(() => (view.value === 'all' ? graph.value : treeOf(graph.value, view.value)))
 
-const nodes = ref<Node<WorkNode>[]>([])
+const nodes = ref<Node<WorkNode | LayoutGroup>[]>([])
 const edges = ref<Edge[]>([])
 const { fitView, onNodesInitialized } = useVueFlow()
+
+// Grids with many leaves show two rows until they are unfolded.
+const expanded = ref(new Set<string>())
+provide('workTreeToggle', (id: string) => {
+  const next = new Set(expanded.value)
+  if (!next.delete(id)) next.add(id)
+  expanded.value = next
+})
 
 // Lay out again whenever the data or the view changes. The viewport (zoom and position) is only fitted for a new view; a refresh
 // of the same view keeps it.
@@ -111,21 +120,31 @@ let needFit = true
 watch(view, () => {
   needFit = true
 })
-watch(shown, (g) => {
-  const { positions, routes } = layoutWorkTree(g.nodes, g.edges)
+watch([shown, expanded], ([g, open]) => {
+  const layout = layoutWorkTree(g.nodes, g.edges, open)
+  const { positions, routes } = layout
   const title = new Map(g.nodes.map(n => [n.id, n.title]))
-  nodes.value = g.nodes.map(n => ({
+  for (const box of layout.groups) title.set(box.id, `${box.total} ${box.noun}`)
+  const fixed = { draggable: false, connectable: false, selectable: false, focusable: false }
+  // The boxes come first, so the leaves are drawn on top of them.
+  const boxes = layout.groups.map(box => ({
+    id: box.id,
+    type: 'group-box',
+    position: { x: box.x, y: box.y },
+    data: box,
+    style: { width: `${box.width}px`, height: `${box.height}px` },
+    ...fixed,
+  }))
+  const real = g.nodes.filter(n => !layout.hidden.has(n.id)).map(n => ({
     id: n.id,
     type: 'work',
     position: positions.get(n.id) ?? { x: 0, y: 0 },
     data: n,
     style: { width: `${NODE_SIZE[n.kind].width}px`, height: `${NODE_SIZE[n.kind].height}px` },
-    draggable: false,
-    connectable: false,
-    selectable: false,
-    focusable: false,
+    ...fixed,
   }))
-  edges.value = g.edges.map(e => ({
+  nodes.value = [...boxes, ...real]
+  edges.value = layout.edges.map(e => ({
     id: e.id,
     source: e.source,
     target: e.target,
@@ -145,8 +164,8 @@ onNodesInitialized(() => {
   void fitView({ padding: 0.12, minZoom: view.value === 'all' ? 0.05 : 0.1, maxZoom: 1 })
 })
 
-const miniMapColor = (node: Node<WorkNode>) => {
-  const n = node.data as WorkNode | undefined
+const miniMapColor = (node: Node<WorkNode | LayoutGroup>) => {
+  const n = node.type === 'work' ? node.data as WorkNode : undefined
   if (n?.critical) return 'var(--pds-color-danger)'
   if (n?.waitsForYou) return 'var(--pds-color-brand)'
   if (n?.kind === 'card') return 'var(--pds-color-foreground)'
@@ -299,6 +318,9 @@ const LEGEND = [
             :elements-selectable="false"
             aria-label="Work tree"
           >
+            <template #node-group-box="boxProps">
+              <WorkTreeGroup v-bind="boxProps" />
+            </template>
             <template #node-work="nodeProps">
               <WorkTreeNode v-bind="nodeProps" />
             </template>
@@ -360,4 +382,7 @@ const LEGEND = [
 }
 .work-flow .vue-flow__controls-button:hover { background: var(--pds-color-neutral-muted); }
 .work-flow .vue-flow__node { cursor: default; }
+
+/* Vue Flow switches pointer events off for nodes that cannot be dragged or selected; the links and buttons in them must work. */
+.work-flow .vue-flow__node > * { pointer-events: auto; }
 </style>

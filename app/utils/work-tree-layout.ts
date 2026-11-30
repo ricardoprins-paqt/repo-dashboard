@@ -14,37 +14,152 @@ export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> 
 
 export interface Position { x: number, y: number }
 
+/** A parent with many leaf children: the leaves sit in a grid inside a box under it, not in one long row. */
+export interface LayoutGroup {
+  id: string
+  parent: string
+  x: number
+  y: number
+  width: number
+  height: number
+  /** All the leaves, the ones that are drawn (`shown`) and how many are folded away. */
+  total: number
+  hidden: number
+  /** What the leaves are: "pull requests", "items", "nodes". */
+  noun: string
+  /** How many of them wait for Ricardo. */
+  waiting: number
+  expanded: boolean
+}
+
 export interface WorkLayout {
   /** The top-left corner of each node, which is what Vue Flow wants. */
   positions: Map<string, Position>
   /** The route of each edge (by edge id) as points from the source to the target, drawn around the nodes in between. */
   routes: Map<string, Position[]>
+  groups: LayoutGroup[]
+  /** Leaves folded away in a group: not drawn. */
+  hidden: Set<string>
+  /** The edges to draw: a grouped parent has one edge to its box, not one per leaf. */
+  edges: WorkEdge[]
+}
+
+/** A parent with at least this many leaf children gets a grid. */
+export const GROUP_FROM = 6
+const COLUMNS = 4
+/** A grid shows this many rows until it is unfolded. */
+const FOLDED_ROWS = 2
+const CELL_GAP = 16
+const BOX_PAD = 12
+const BOX_HEADER = 36
+const BOX_FOOTER = 40
+
+export const groupId = (parent: string) => `group:${parent}`
+
+function nounOf(leaves: WorkNode[]): string {
+  const kinds = new Set(leaves.map(n => n.kind))
+  if (kinds.size === 1 && kinds.has('pr')) return 'pull requests'
+  if (kinds.size === 1 && kinds.has('task')) return 'tasks'
+  return [...kinds].every(k => k !== 'pr' && k !== 'task') ? 'items' : 'nodes'
+}
+
+/** What waits for Ricardo first, then the oldest. */
+function byAttention(a: WorkNode, b: WorkNode): number {
+  if (a.waitsForYou !== b.waitsForYou) return a.waitsForYou ? -1 : 1
+  return (a.since ?? '9999').localeCompare(b.since ?? '9999')
 }
 
 /**
  * Places the nodes top to bottom: what must happen first at the top, what waits for it below, nothing overlapping. The edges
  * come with their own route: dagre sends a long edge through free space between the nodes, so a line never crosses a node.
+ * A parent with many leaf children (`GROUP_FROM` or more, each hanging under that parent only) gets them in a grid of four
+ * columns inside one box, ordered by what waits for Ricardo and then by age, so a row never gets long; the grid shows two rows
+ * until it is unfolded (`expanded` has the group ids).
  */
-export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[]): WorkLayout {
+export function layoutWorkTree(nodes: WorkNode[], edges: WorkEdge[], expanded: ReadonlySet<string> = new Set()): WorkLayout {
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  const valid = edges.filter(e => byId.has(e.source) && byId.has(e.target))
+  const outgoing = new Map<string, WorkEdge[]>()
+  const incoming = new Map<string, WorkEdge[]>()
+  for (const e of valid) {
+    outgoing.set(e.source, [...(outgoing.get(e.source) ?? []), e])
+    incoming.set(e.target, [...(incoming.get(e.target) ?? []), e])
+  }
+
+  // The leaves that can be grouped under their parent.
+  const leavesOf = new Map<string, WorkNode[]>()
+  for (const n of nodes) {
+    const parents = incoming.get(n.id) ?? []
+    if (n.kind === 'card' || outgoing.has(n.id) || parents.length !== 1) continue
+    const parent = parents[0]!.source
+    leavesOf.set(parent, [...(leavesOf.get(parent) ?? []), n])
+  }
+  const grouped = new Map<string, WorkNode[]>()
+  for (const [parent, leaves] of leavesOf) if (leaves.length >= GROUP_FROM) grouped.set(parent, [...leaves].sort(byAttention))
+
+  const inGroup = new Set([...grouped.values()].flat().map(n => n.id))
+  const sizes = new Map<string, { width: number, height: number }>()
+  const boxes: Array<LayoutGroup & { leaves: WorkNode[], cell: { width: number, height: number }, edgeKind: WorkEdge['kind'] }> = []
+  for (const [parent, leaves] of grouped) {
+    const id = groupId(parent)
+    const isOpen = expanded.has(id)
+    const foldedAt = COLUMNS * FOLDED_ROWS
+    const shown = isOpen || leaves.length <= foldedAt ? leaves : leaves.slice(0, foldedAt)
+    const cell = { width: Math.max(...leaves.map(n => NODE_SIZE[n.kind].width)), height: Math.max(...leaves.map(n => NODE_SIZE[n.kind].height)) }
+    const columns = Math.min(COLUMNS, shown.length)
+    const rows = Math.ceil(shown.length / columns)
+    const foldable = leaves.length > foldedAt
+    const width = BOX_PAD * 2 + columns * cell.width + (columns - 1) * CELL_GAP
+    const height = BOX_HEADER + BOX_PAD + rows * cell.height + (rows - 1) * CELL_GAP + BOX_PAD + (foldable ? BOX_FOOTER : 0)
+    const kinds = new Set((outgoing.get(parent) ?? []).filter(e => leaves.some(l => l.id === e.target)).map(e => e.kind))
+    sizes.set(id, { width, height })
+    boxes.push({
+      id, parent, x: 0, y: 0, width, height, total: leaves.length, hidden: leaves.length - shown.length, noun: nounOf(leaves),
+      waiting: leaves.filter(l => l.waitsForYou).length, expanded: isOpen, leaves: shown, cell, edgeKind: kinds.size === 1 ? [...kinds][0]! : 'structure',
+    })
+  }
+
+  // The edges to draw and lay out: the leaves' edges become one edge to their box.
+  const drawn: WorkEdge[] = valid.filter(e => !inGroup.has(e.target))
+  for (const box of boxes) drawn.push({ id: `${box.parent}->${box.id}`, source: box.parent, target: box.id, kind: box.edgeKind })
+
   const graph = new dagre.graphlib.Graph()
   graph.setGraph({ rankdir: 'TB', nodesep: 36, ranksep: 90, edgesep: 24, marginx: 20, marginy: 20 })
   graph.setDefaultEdgeLabel(() => ({}))
-  for (const n of nodes) graph.setNode(n.id, { ...NODE_SIZE[n.kind] })
-  for (const e of edges) if (graph.hasNode(e.source) && graph.hasNode(e.target)) graph.setEdge(e.source, e.target)
+  for (const n of nodes) if (!inGroup.has(n.id)) graph.setNode(n.id, { ...NODE_SIZE[n.kind] })
+  for (const box of boxes) graph.setNode(box.id, { ...sizes.get(box.id)! })
+  for (const e of drawn) graph.setEdge(e.source, e.target)
   dagre.layout(graph)
+
   const positions = new Map<string, Position>()
   for (const n of nodes) {
+    if (inGroup.has(n.id)) continue
     const placed = graph.node(n.id)
     const size = NODE_SIZE[n.kind]
     positions.set(n.id, { x: Math.round(placed.x - size.width / 2), y: Math.round(placed.y - size.height / 2) })
   }
+  const hidden = new Set<string>()
+  for (const box of boxes) {
+    const placed = graph.node(box.id)
+    box.x = Math.round(placed.x - box.width / 2)
+    box.y = Math.round(placed.y - box.height / 2)
+    const columns = Math.min(COLUMNS, box.leaves.length)
+    box.leaves.forEach((leaf, i) => {
+      positions.set(leaf.id, {
+        x: box.x + BOX_PAD + (i % columns) * (box.cell.width + CELL_GAP),
+        y: box.y + BOX_HEADER + BOX_PAD + Math.floor(i / columns) * (box.cell.height + CELL_GAP),
+      })
+    })
+    for (const leaf of grouped.get(box.parent)!) if (!box.leaves.includes(leaf)) hidden.add(leaf.id)
+  }
+
   const routes = new Map<string, Position[]>()
-  for (const e of edges) {
-    if (!graph.hasNode(e.source) || !graph.hasNode(e.target)) continue
+  for (const e of drawn) {
     const points = (graph.edge(e.source, e.target) as { points?: Position[] } | undefined)?.points
     if (points?.length) routes.set(e.id, points.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) })))
   }
-  return { positions, routes }
+  const groups: LayoutGroup[] = boxes.map(({ leaves: _leaves, cell: _cell, edgeKind: _kind, ...rest }) => rest)
+  return { positions, routes, groups, hidden, edges: drawn }
 }
 
 /** An SVG path through the points with rounded corners. */

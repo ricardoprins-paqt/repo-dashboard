@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkEdge, WorkNode, WorkNodeKind } from '../../shared/types/work-tree'
-import { layoutWorkTree, NODE_SIZE, roundedPath } from '../../app/utils/work-tree-layout'
+import { groupId, GROUP_FROM, layoutWorkTree, NODE_SIZE, roundedPath } from '../../app/utils/work-tree-layout'
 
 const node = (id: string, kind: WorkNodeKind = 'task'): WorkNode => ({
   id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, waiting: 0, links: [], url: null, route: null,
@@ -19,7 +19,7 @@ describe('the work tree layout', () => {
   it('never lets two nodes overlap, also for many siblings and a shared child', () => {
     const nodes = [node('root', 'card'), ...Array.from({ length: 12 }, (_, i) => node(`t${i}`)), node('shared', 'pr')]
     const edges = [...nodes.filter(n => n.id.startsWith('t')).map(n => edge('root', n.id)), edge('t0', 'shared'), edge('t5', 'shared')]
-    const { positions } = layoutWorkTree(nodes, edges)
+    const { positions } = layoutWorkTree(nodes, edges, new Set([groupId('root')]))
     const boxes = nodes.map(n => ({ ...positions.get(n.id)!, ...NODE_SIZE[n.kind] }))
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
@@ -69,5 +69,90 @@ describe('the routes of the edges', () => {
     expect(d.match(/Q/g)).toHaveLength(2)
     expect(roundedPath([{ x: 0, y: 0 }])).toBe('')
     expect(roundedPath([{ x: 0, y: 0 }, { x: 0, y: 20 }])).toBe('M 0 0 L 0 20')
+  })
+})
+
+describe('a parent with many leaves', () => {
+  const leaves = (n: number, over: Partial<WorkNode> = {}) => Array.from({ length: n }, (_, i) => ({ ...node(`leaf${i}`, 'pr'), since: `2026-11-${String(10 + (i % 9)).padStart(2, '0')}T00:00:00Z`, ...over }))
+  const under = (parent: string, list: WorkNode[]) => list.map(l => edge(parent, l.id))
+  const box = (layout: ReturnType<typeof layoutWorkTree>, parent: string) => layout.groups.find(g => g.id === groupId(parent))!
+
+  it(`puts ${GROUP_FROM} or more leaves in a grid of four columns under one box and draws one edge to it`, () => {
+    const list = leaves(GROUP_FROM + 2)
+    const layout = layoutWorkTree([node('t'), ...list], under('t', list), new Set([groupId('t')]))
+    const b = box(layout, 't')
+    expect(b).toMatchObject({ parent: 't', total: GROUP_FROM + 2, hidden: 0, noun: 'pull requests', expanded: true })
+    expect(layout.edges.map(e => e.id)).toEqual([`t->${groupId('t')}`])
+    const xs = new Set(list.map(l => layout.positions.get(l.id)!.x))
+    expect(xs.size).toBe(4)
+    for (const l of list) {
+      const p = layout.positions.get(l.id)!
+      expect(p.x).toBeGreaterThanOrEqual(b.x)
+      expect(p.x + NODE_SIZE.pr.width).toBeLessThanOrEqual(b.x + b.width)
+      expect(p.y).toBeGreaterThanOrEqual(b.y)
+      expect(p.y + NODE_SIZE.pr.height).toBeLessThanOrEqual(b.y + b.height)
+    }
+    expect(layout.routes.has(`t->${groupId('t')}`)).toBe(true)
+  })
+
+  it('keeps fewer leaves in the normal layout', () => {
+    const list = leaves(GROUP_FROM - 1)
+    const layout = layoutWorkTree([node('t'), ...list], under('t', list))
+    expect(layout.groups).toEqual([])
+    expect(layout.edges).toHaveLength(GROUP_FROM - 1)
+  })
+
+  it('leaves out children that have children, and children with a second parent', () => {
+    const list = leaves(GROUP_FROM + 3)
+    const parent2 = node('t2')
+    const nodes = [node('t'), parent2, ...list, node('deep')]
+    const edges = [...under('t', list), edge('t', 'deep'), edge('deep', 'leaf0'), edge('t2', 'leaf1')]
+    const layout = layoutWorkTree(nodes, edges)
+    // leaf0 has a second parent now ("deep"), leaf1 too ("t2"), and "deep" has a child.
+    expect(layout.groups[0]?.total).toBe(GROUP_FROM + 1)
+    expect(layout.positions.has('leaf0')).toBe(true)
+    expect(layout.edges.some(e => e.target === 'leaf0')).toBe(true)
+    expect(layout.edges.some(e => e.source === 't2' && e.target === 'leaf1')).toBe(true)
+  })
+
+  it('shows two rows until it is unfolded, with what waits for Ricardo first and then the oldest', () => {
+    const list = leaves(12).map((l, i) => (i === 11 ? { ...l, waitsForYou: true, since: '2026-12-31T00:00:00Z' } : l))
+    const folded = layoutWorkTree([node('t'), ...list], under('t', list))
+    expect(box(folded, 't')).toMatchObject({ total: 12, hidden: 4, expanded: false, waiting: 1 })
+    expect(folded.hidden.size).toBe(4)
+    // The one that waits comes first although it is the newest.
+    const first = folded.positions.get('leaf11')!
+    expect([...folded.positions.entries()].filter(([id]) => id.startsWith('leaf')).every(([, p]) => p.y > first.y || (p.y === first.y && p.x >= first.x))).toBe(true)
+    // The oldest of the rest follow it, so the newest of those are the ones folded away.
+    const sinceOf = (id: string) => list.find(l => l.id === id)!.since!
+    const newestHidden = [...folded.hidden].map(sinceOf).sort().at(-1)!
+    const oldestShown = list.filter(l => !folded.hidden.has(l.id) && l.id !== 'leaf11').map(l => l.since!).sort().at(-1)!
+    expect(newestHidden >= oldestShown).toBe(true)
+
+    const open = layoutWorkTree([node('t'), ...list], under('t', list), new Set([groupId('t')]))
+    expect(open.hidden.size).toBe(0)
+    expect(box(open, 't').height).toBeGreaterThan(box(folded, 't').height - 1)
+  })
+
+  it('never lets the boxes, the leaves and the other nodes overlap', () => {
+    const a = leaves(9)
+    const b = leaves(7).map(l => ({ ...l, id: `b${l.id}` }))
+    const nodes = [node('card', 'card'), node('t1'), node('t2'), ...a, ...b]
+    const edges = [edge('card', 't1'), edge('card', 't2'), ...under('t1', a), ...under('t2', b)]
+    const layout = layoutWorkTree(nodes, edges, new Set([groupId('t1'), groupId('t2')]))
+    const rects = [
+      ...layout.groups.map(g => ({ id: g.id, x: g.x, y: g.y, width: g.width, height: g.height })),
+      ...nodes.filter(n => !n.id.startsWith('leaf') && !n.id.startsWith('bleaf')).map(n => ({ id: n.id, ...layout.positions.get(n.id)!, ...NODE_SIZE[n.kind] })),
+    ]
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const p = rects[i]!
+        const q = rects[j]!
+        const apart = p.x + p.width <= q.x || q.x + q.width <= p.x || p.y + p.height <= q.y || q.y + q.height <= p.y
+        expect(apart, `${p.id} and ${q.id}`).toBe(true)
+      }
+    }
+    // A grid is as wide as four columns, so a view stays about as wide as a laptop screen.
+    expect(Math.max(...layout.groups.map(g => g.width))).toBeLessThan(1400)
   })
 })

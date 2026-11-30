@@ -112,3 +112,34 @@ test('every node links to what it refers to', async ({ page }) => {
   await expect(links('pr:acme/app#2')).toHaveText(['app #2 ↗', 'T-1'])
   await expect(links('pr:acme/app#2').first()).toHaveAttribute('target', '_blank')
 })
+
+test('puts many leaves of one parent in a grid, folded to two rows until unfolded', async ({ page }) => {
+  const prs = Array.from({ length: 12 }, (_, i) => ({
+    ...workTreeFixture.nodes[4]!, id: `pr:acme/app#${100 + i}`, title: `Leaf PR ${i}`, subtitle: `app #${100 + i}`, url: `https://github.com/acme/app/pull/${100 + i}`, links: [],
+  }))
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      nodes: [...workTreeFixture.nodes, ...prs],
+      edges: [...workTreeFixture.edges, ...prs.map(p => ({ id: `task:1->${p.id}`, source: 'task:1', target: p.id, kind: 'structure' }))],
+    },
+  }))
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const leaves = page.locator('[data-testid^="work-node-pr:acme/app#10"], [data-testid^="work-node-pr:acme/app#11"]')
+  const box = page.getByTestId('work-node-group:task:1')
+  await expect(box).toContainText('12 pull requests')
+  // Two rows of four are shown, the rest is folded away.
+  await expect(leaves).toHaveCount(8)
+  await box.getByRole('button', { name: 'Show 4 more' }).click()
+  await expect(leaves).toHaveCount(12)
+  await box.getByRole('button', { name: 'Show fewer' }).click()
+  await expect(leaves).toHaveCount(8)
+})
+
+test('the links in a node can be clicked', async ({ page }) => {
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  await page.getByTestId('work-node-item:10').getByRole('link', { name: 'T-1' }).click()
+  await expect(page).toHaveURL(/\/inbox#task-1$/)
+})

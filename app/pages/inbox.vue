@@ -405,7 +405,7 @@ function sessionTitle(s: SessionTile) {
         </p>
         <ul
           v-if="needsYou.length"
-          class="grid gap-3 lg:grid-cols-2"
+          class="grid grid-cols-1 gap-3 lg:grid-cols-2"
         >
           <li
             v-for="{ item, task } in needsYou"
@@ -432,7 +432,7 @@ function sessionTitle(s: SessionTile) {
           <summary class="cursor-pointer font-semibold">
             Not now ({{ notNow.length }}) <span class="text-sm font-normal text-foreground-muted">· items of parked cards and items on no card; nothing is closed</span>
           </summary>
-          <ul class="mt-3 grid gap-3 lg:grid-cols-2">
+          <ul class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
             <li
               v-for="{ item, task } in notNow"
               :key="item.id"
@@ -462,7 +462,7 @@ function sessionTitle(s: SessionTile) {
         >
           Tasks
         </h2>
-        <ul class="grid gap-3 lg:grid-cols-2">
+        <ul class="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <li
             v-for="t in openTasks"
             :id="`task-${t.id}`"

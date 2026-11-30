@@ -67,7 +67,7 @@ onBeforeUnmount(() => clearInterval(timer))
     </AppHeader>
     <main
       id="main-content"
-      class="mx-auto flex w-full max-w-[60rem] flex-col gap-12 px-4 py-8 sm:px-8"
+      class="mx-auto flex w-full max-w-[84rem] flex-col gap-12 px-4 py-8 sm:px-8 *:max-w-[60rem]"
     >
       <p
         v-if="pending"

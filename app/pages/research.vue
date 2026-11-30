@@ -64,7 +64,7 @@ async function acceptFence() {
     </AppHeader>
     <main
       id="main-content"
-      class="mx-auto flex w-full max-w-[60rem] flex-col gap-12 px-4 py-8 sm:px-8"
+      class="mx-auto flex w-full max-w-[84rem] flex-col gap-12 px-4 py-8 sm:px-8 *:max-w-[60rem]"
     >
       <p class="text-sm text-foreground-muted">
         The research loop talks to you here, not in your inbox.

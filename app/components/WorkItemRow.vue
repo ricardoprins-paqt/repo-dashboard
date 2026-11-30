@@ -17,7 +17,7 @@ const open = ref(false)
 const text = ref('')
 const busy = ref(false)
 const failed = ref(false)
-const answerable = computed(() => props.item.kind === 'decision' || props.item.kind === 'question' || props.item.options.length > 0)
+const answerable = computed(() => !props.item.done && (props.item.kind === 'decision' || props.item.kind === 'question' || props.item.options.length > 0))
 const shown = computed(() => props.always || open.value)
 
 async function send(value: string) {
@@ -41,7 +41,7 @@ async function send(value: string) {
       v-if="!always"
       type="button"
       class="work-row"
-      :class="{ 'work-row--critical': item.critical }"
+      :class="{ 'work-row--critical': item.critical && !item.done, 'work-row--done': item.done !== null }"
       :aria-expanded="open"
       :title="item.title"
       @click="open = !open"
@@ -52,6 +52,12 @@ async function send(value: string) {
       v-if="shown"
       class="work-item__panel nodrag nowheel nopan"
     >
+      <p
+        v-if="item.done"
+        class="work-item__done"
+      >
+        Done {{ new Date(item.done.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }}: {{ item.done.text }}
+      </p>
       <p
         v-if="item.body"
         class="work-item__body"
@@ -135,6 +141,7 @@ async function send(value: string) {
 }
 
 .work-row[aria-expanded='true'] { -webkit-line-clamp: unset; }
+.work-row--done { color: var(--pds-color-foreground-muted); }
 .work-row--critical { color: var(--pds-color-danger-text, var(--pds-color-foreground)); }
 
 .work-item__panel {
@@ -173,6 +180,7 @@ async function send(value: string) {
   resize: vertical;
 }
 
+.work-item__done { margin: 0; color: var(--pds-color-foreground-muted); font-size: 0.75rem; }
 .work-item__error { margin: 0; color: var(--pds-color-danger-text); font-size: 0.75rem; }
 .work-link { color: var(--pds-color-info-text, var(--pds-color-foreground)); font-size: 0.6875rem; text-decoration: underline; text-underline-offset: 2px; }
 </style>

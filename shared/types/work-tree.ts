@@ -14,6 +14,8 @@ export interface WorkNodeItem {
   /** What the session wrote about it, and the answers it offers; shown when the row is opened. */
   body: string
   options: string[]
+  /** An item that is finished stays on its node, greyed: when, and the answer or the closing note. */
+  done: { at: string, text: string } | null
   /** Opens the item on the inbox. */
   route: string
 }
@@ -51,6 +53,8 @@ export interface WorkNode {
   /** Ricardo has to act: an open decision, question or review, or a PR that wants his review. */
   waitsForYou: boolean
   critical: boolean
+  /** A finished node (a merged or closed PR, an answered item) stays greyed in its place: when and what happened. */
+  done: { at: string, what: string, note: string | null } | null
   /** What "Attach to a topic" attaches: an item ("I-123") or a PR ("org/repo#12"); null when the node is already tied. */
   attach: string | null
   /** A PR: a draft (not ready) or ready for review; null for other nodes. Drafts look clearly different. */
@@ -111,6 +115,10 @@ export interface WorkPrInfo {
   /** Ricardo is asked for a review. */
   reviewRequested: boolean
   createdAt: string | null
+  /** When it was merged or closed, for a PR that is not open. */
+  doneAt?: string | null
+  mergedBy?: string | null
+  labels?: string[]
   /** The description of the PR, to find the PRs it relies on. */
   body: string
 }
@@ -161,6 +169,15 @@ export interface WorkBoard {
   title: string
   /** One line on what the board shows. */
   hint: string
+  /** Ricardo's own text (a board made by hand or by the AI). */
+  description?: string
+  pinned?: boolean
+  /** `building` while the AI writes the definition, `error` with `error` when it failed. */
+  status?: 'building' | 'ready' | 'error'
+  error?: string | null
+  createdBy?: string
+  /** The rules (the board definition), shown and edited as JSON. */
+  definition?: Record<string, unknown>
   /** PRs on it, and how many of them wait for Ricardo. */
   prs: number
   waiting: number
@@ -172,6 +189,10 @@ export interface WorkTreeResponse {
   nodes: WorkNode[]
   edges: WorkEdge[]
   boards: WorkBoard[]
+  /** Where the boards come from: the status service's database, or (when it has none) the data file. */
+  source?: 'database' | 'file'
+  /** Ricardo's GitHub login. */
+  me?: string | null
   /** What the topic and project boards are built from (the data file). */
   groups: WorkGroupDef[]
   scope: WorkScope
@@ -182,4 +203,19 @@ export interface WorkTreeResponse {
   followedRepos: string[]
   hidden: WorkHidden[]
   generatedAt: string
+}
+
+/** One line of the "What changed" timeline. */
+export interface WorkEventLine {
+  id: number
+  ts: string
+  /** What it is about: a PR ("org/repo#1"), an item ("I-5"), a task ("T-3"), a board or a topic. */
+  subject: string
+  kind: string
+  who: string
+  title: string
+  /** The answer, the closing note or the reason, when there is one. */
+  detail: string | null
+  /** Written afterwards from older data (the exact time is not known). */
+  backfill: boolean
 }

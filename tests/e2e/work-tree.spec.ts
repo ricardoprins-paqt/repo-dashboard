@@ -336,7 +336,7 @@ test('answers an item on its node and attaches an untied one to a topic', async 
   const lead = { ...fixtureNode('repo:card:1:acme/app'), id: 'group:decisions:t', board: 'decisions', kind: 'group' as const, title: 'A topic' }
   const decision = {
     ...fixtureNode('pr:acme/api#3'), id: 'item:5@decisions', board: 'decisions', kind: 'item' as const, title: 'Which size?', waitsForYou: true, attach: 'I-5', draft: null, links: [],
-    items: [{ id: 5, kind: 'decision' as const, title: 'Which size?', critical: false, body: 'Small or large.', options: ['Small', 'Large'], route: '/inbox#I-5' }],
+    items: [{ id: 5, kind: 'decision' as const, title: 'Which size?', critical: false, body: 'Small or large.', options: ['Small', 'Large'], done: null, route: '/inbox#I-5' }],
   }
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
@@ -398,4 +398,57 @@ test('the first click on a root fits its part of the board', async ({ page }) =>
   const node = await page.getByTestId('work-node-pr:acme/web#9@mine-pds').boundingBox()
   expect(node!.x).toBeGreaterThanOrEqual(canvas!.x)
   expect(node!.x + node!.width).toBeLessThanOrEqual(canvas!.x + canvas!.width + 1)
+})
+
+test('boards from the database: finished work is greyed, a new board is asked for, "What changed" lists the events', async ({ page }) => {
+  const posts: Array<Record<string, unknown>> = []
+  const lead = { ...fixtureNode('repo:card:1:acme/api'), id: 'repo:mine-pds:acme/api', board: 'mine-pds' }
+  const open = { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#3@mine-pds', board: 'mine-pds', title: 'Open PR', draft: false }
+  const merged = { ...open, id: 'pr:acme/api#2@mine-pds', title: 'Merged PR', done: { at: '2026-11-25T10:00:00Z', what: 'Merged', note: 'by jenny' } }
+  const boards = [
+    { id: 'mine-pds', title: 'My paqtdesign PRs', hint: '', description: '', pinned: true, status: 'ready', definition: { shape: 'pr-graph' }, prs: 1, waiting: 0 },
+    { id: 'new-one', title: 'New one', hint: '', description: 'x', pinned: false, status: 'building', definition: { shape: 'topics' }, prs: 0, waiting: 0 },
+  ]
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: { ...workTreeFixture, source: 'database', boards, groups: [], nodes: [lead, merged, open], edges: [{ id: 'a', source: lead.id, target: merged.id, kind: 'structure' }, { id: 'b', source: merged.id, target: open.id, kind: 'stacked' }] },
+  }))
+  await page.route('**/api/work-boards', (route) => {
+    posts.push(route.request().postDataJSON() as Record<string, unknown>)
+    return route.fulfill({ json: { board: {}, job: {} } })
+  })
+  await page.route('**/api/work-events**', route => route.fulfill({
+    json: { events: [{ id: 1, ts: '2026-11-30T10:00:00Z', subject: 'acme/api#2', kind: 'pr.merged', who: 'github', title: 'Merged PR was merged', detail: null, backfill: false }, { id: 2, ts: '2026-11-30T09:00:00Z', subject: 'I-5', kind: 'item.answered', who: 'ricardo', title: 'Which size?', detail: 'Large', backfill: true }] },
+  }))
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  // Finished work stays in its place, greyed, with when it happened.
+  const done = page.getByTestId('work-node-pr:acme/api#2@mine-pds')
+  await expect(done).toHaveClass(/work-node--done/)
+  await expect(done).toContainText('Merged on')
+  await expect(page.getByTestId('work-node-pr:acme/api#3@mine-pds')).not.toHaveClass(/work-node--done/)
+  await expect(page.getByTestId('work-tree-boards')).toContainText('being built')
+
+  await openMenu(page, /New board/)
+  const panel = page.getByTestId('work-board-new')
+  await panel.getByLabel('Title').fill('Charts')
+  await panel.getByLabel('What should it show?').fill('PRs about charts')
+  await panel.getByRole('button', { name: 'Build the board' }).click()
+  await expect.poll(() => posts[0]).toEqual({ action: 'create', title: 'Charts', description: 'PRs about charts', links: [] })
+
+  await openMenu(page, /Edit "My paqtdesign PRs"/)
+  const edit = page.getByTestId('work-board-edit')
+  await expect(edit.getByLabel('The rules (JSON)')).toHaveValue(/"shape": "pr-graph"/)
+  await edit.getByLabel('Change it with a sentence').fill('leave out drafts')
+  await edit.getByRole('button', { name: 'Refine' }).click()
+  await expect.poll(() => posts[1]).toEqual({ action: 'refine', id: 'mine-pds', text: 'leave out drafts' })
+  await edit.getByLabel('The rules (JSON)').fill('{ nope')
+  await edit.getByRole('button', { name: 'Save' }).click()
+  await expect(edit.getByRole('alert')).toContainText('Not valid JSON')
+
+  await openMenu(page, /What changed/)
+  const changes = page.getByTestId('work-changes')
+  await expect(changes).toContainText('Merged PR was merged')
+  await expect(changes).toContainText('github')
+  await expect(changes).toContainText('Large')
+  await expect(changes).toContainText('(from older data)')
 })

@@ -181,7 +181,7 @@ describe('the work tree: card, repo, PRs', () => {
     const { nodes } = buildWorkTree({ tasks: [task(1, { items: [decision] })], cards: [], prs: prs(pr(5)) })
     const p = nodes.find(x => x.id === 'pr:acme/app#5')!
     expect(p).toMatchObject({ waitsForYou: true, critical: true })
-    expect(p.items).toEqual([{ id: decision.id, kind: 'decision', title: 'Which one?', critical: true, body: '', options: [], route: `/inbox#I-${decision.id}` }])
+    expect(p.items).toEqual([{ id: decision.id, kind: 'decision', title: 'Which one?', critical: true, body: '', options: [], done: null, route: `/inbox#I-${decision.id}` }])
     expect(nodes.find(x => x.id === repoId('card:none'))).toMatchObject({ waiting: 1, items: [] })
   })
 

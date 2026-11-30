@@ -8,6 +8,8 @@ import { DECISIONS_BOARD, GROUP_BOARDS, UNTIED_BOARD } from '../lib/work-groups'
 import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } from '../lib/work-tree-prs'
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
+import { buildBoardsFromGraph, toGroup } from '../lib/work-graph'
+import type { ApiBoard, ApiPr, ApiRelation, ApiTopic } from '../lib/work-graph'
 
 /**
  * `GET /api/work-tree` (`?scope=all` for every open task, default `active`): Ricardo's open work as a graph of cards, tasks, PRs
@@ -25,6 +27,43 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     ])
     const tasks = inbox.tasks ?? []
     const hiddenStamps = new Map(Object.entries(settings.hidden).map(([id, h]) => [id, h.stamp]))
+    // The boards live in the status service's database; without them (an older service) the data file and GitHub are the source.
+    const api = inboxApi()
+    const fromDb = await Promise.all([
+      $fetch<{ boards: ApiBoard[], me: string | null }>(`${api}/api/boards`, { timeout: 15000 }),
+      $fetch<{ topics: ApiTopic[] }>(`${api}/api/topics`, { timeout: 15000 }),
+      $fetch<{ relations: ApiRelation[] }>(`${api}/api/relations`, { timeout: 15000 }),
+      $fetch<{ prs: ApiPr[], sync?: { errors?: Record<string, string> } }>(`${api}/api/prs`, { timeout: 30000 }),
+    ]).catch(() => null)
+    if (fromDb) {
+      const [boardsRes, topicsRes, relationsRes, prsRes] = fromDb
+      const built = buildBoardsFromGraph({ graph: { boards: boardsRes.boards, topics: topicsRes.topics, relations: relationsRes.relations, prs: prsRes.prs, me: boardsRes.me }, tasks, hidden: hiddenStamps })
+      // A card board without a PR is not worth a place in the list.
+      const all = [...built.boards.filter(b => b.board.prs > 0 || b.board.status !== 'ready' || b.board.pinned || b.board.createdBy !== 'seed'), ...(built.untied.nodes.length ? [built.untied] : [])]
+      const hiddenIds = all.flatMap(b => b.hiddenIds)
+      const hiddenDb: WorkHidden[] = hiddenIds.flatMap((id) => {
+        const entry = settings.hidden[id]
+        if (!entry) return []
+        const { stamp: _stamp, ...rest } = entry
+        return [rest]
+      })
+      const syncErrors = Object.entries(prsRes.sync?.errors ?? {}).map(([repo, message]) => `${repo}: ${message}`)
+      return {
+        available: true,
+        source: 'database',
+        me: boardsRes.me,
+        nodes: all.flatMap(b => b.nodes),
+        edges: all.flatMap(b => b.edges),
+        boards: all.map(b => b.board),
+        groups: topicsRes.topics.map(toGroup),
+        scope,
+        hiddenWaiting: 0,
+        ...(syncErrors.length ? { githubError: syncErrors.join('; ') } : {}),
+        followedRepos: settings.followedRepos,
+        hidden: hiddenDb,
+        generatedAt,
+      }
+    }
     const keys = [...new Set(tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(taskPrKeys))]
     let githubError: string | undefined
     const prs = new Map<string, WorkPrInfo>()

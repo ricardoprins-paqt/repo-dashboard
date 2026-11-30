@@ -74,9 +74,15 @@ export interface WorkTreeInput {
  * The order the work goes in, by what a PR is about: CI repair, then backend, then frontend, then evidence. Null when the title
  * and branch say nothing; such PRs sit beside the others.
  */
-/** An open item as a row on the node it is about; the page can answer it there. */
+/** When and how an item that is not open ended: the answer, or the closing note. */
+export function itemDone(item: InboxItem): { at: string, text: string } | null {
+  if (item.status === 'open' || item.status === 'snoozed') return null
+  return { at: item.answered_at ?? item.updated, text: item.answer ?? item.note ?? 'Closed' }
+}
+
+/** An item as a row on the node it is about; the page can answer it there while it is open. */
 export function itemRow(item: InboxItem): WorkNodeItem {
-  return { id: item.id, kind: item.kind, title: item.title, critical: item.severity === 'critical', body: item.body.slice(0, 1500), options: item.options, route: `/inbox#I-${item.id}` }
+  return { id: item.id, kind: item.kind, title: item.title, critical: item.severity === 'critical', body: item.body.slice(0, 1500), options: item.options, done: itemDone(item), route: `/inbox#I-${item.id}` }
 }
 
 export function workRank(info: Pick<WorkPrInfo, 'title' | 'head'> | undefined): number | null {
@@ -114,7 +120,7 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     return nodes.get(n.id)!
   }
   const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-    board: null, attach: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
+    board: null, attach: null, done: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
   })
 
   // Which tasks are in the picture.

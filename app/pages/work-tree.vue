@@ -39,6 +39,14 @@ onMounted(() => {
   }, POLL_MS)
 })
 onBeforeUnmount(() => clearInterval(timer))
+// A board the AI is still writing comes back soon: look every few seconds then.
+const building = computed(() => (graph.value.boards ?? []).some(b => b.status === 'building'))
+let fast: ReturnType<typeof setInterval> | undefined
+watch(building, (now) => {
+  clearInterval(fast)
+  if (now) fast = setInterval(() => void refresh(), 5000)
+}, { immediate: true })
+onBeforeUnmount(() => clearInterval(fast))
 
 // Kinds differ by colour, width and line pattern, so they stay apart without colour. Nothing moves.
 const EDGE_STYLE: Record<WorkEdge['kind'], { stroke: string, width: number, dash?: string }> = {
@@ -76,7 +84,7 @@ const views = computed<ViewOption[]>(() => ((graph.value.boards ?? []).length
       { id: 'all', label: 'All', tasks: new Set(graph.value.nodes.flatMap(n => n.sessions.map(t => t.id))).size, waiting: waiting.value, muted: false, reviews: false },
     ]))
 // The sidebar tree: each board with its lead nodes (roots) below it. A board shows whole, a root shows only its own subtree.
-interface TreeEntry { id: string, label: string, slot: string, count: number, waiting: number, children?: TreeEntry[] }
+interface TreeEntry { id: string, label: string, slot: string, count: number, waiting: number, status?: string | undefined, children?: TreeEntry[] }
 const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b, i) => {
   const inBoard = graph.value.nodes.filter(n => n.board === b.id)
   const ids = new Set(inBoard.map(n => n.id))
@@ -100,15 +108,17 @@ const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b,
     const things = under.filter(x => x.kind === 'pr' || x.kind === 'item')
     return { id: `root:${b.id}|${n.id}`, label: n.title, slot: `s${i}-${j}`, count: things.length, waiting: n.items.length + things.filter(x => x.waitsForYou).length }
   }).sort((x, y) => y.waiting - x.waiting || x.label.localeCompare(y.label))
-  return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, ...(roots.length > 1 ? { children: roots } : {}) }
+  return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, status: b.status, ...(roots.length > 1 ? { children: roots } : {}) }
 }))
+const CHANGES_ID = 'view:changes'
 const treeEntries = computed(() => boardTree.value.flatMap(b => [b, ...(b.children ?? [])]))
-const treeItems = computed(() => boardTree.value.map(b => ({ id: b.id, label: b.label, slot: b.slot, ...(b.children ? { children: b.children.map(c => ({ id: c.id, label: c.label, slot: c.slot })) } : {}) })))
+const treeItems = computed(() => [...boardTree.value.map(b => ({ id: b.id, label: b.label, slot: b.slot, ...(b.children ? { children: b.children.map(c => ({ id: c.id, label: c.label, slot: c.slot })) } : {}) })), { id: CHANGES_ID, label: 'What changed', slot: 'changes' }])
 
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
   // "Hidden" is opened from the menu of the header, not listed with the views.
   if (wanted === 'hidden') return 'hidden'
+  if (wanted === CHANGES_ID) return CHANGES_ID
   if (wanted?.startsWith('root:') && treeEntries.value.some(e => e.id === wanted)) return wanted
   return views.value.find(v => v.id === wanted)?.id ?? views.value[0]?.id ?? 'all'
 })
@@ -146,6 +156,7 @@ function onExpanded(keys: string[]) {
 }
 /** The board and the root that are shown, as a trail above the canvas. */
 const crumbs = computed(() => {
+  if (view.value === CHANGES_ID) return [{ id: CHANGES_ID, label: 'What changed' }]
   const entry = treeEntries.value.find(e => e.id === view.value)
   if (!entry) return []
   if (!view.value.startsWith('root:')) return [{ id: view.value, label: entry.label }]
@@ -188,7 +199,7 @@ function boardOf(g: WorkTreeResponse, id: string): WorkTreeResponse {
 }
 const shown = computed(() => (view.value === 'all'
   ? graph.value
-  : view.value === 'hidden'
+  : view.value === 'hidden' || view.value === CHANGES_ID
     ? { ...graph.value, nodes: [], edges: [] }
     : view.value.startsWith('board:')
       ? boardOf(graph.value, view.value.slice(6))
@@ -371,13 +382,35 @@ const miniMapColor = (node: Node<WorkNode | LayoutGroup>) => {
   return 'var(--pds-color-border-hover)'
 }
 
+// The board that is shown (for "Edit board"): the one of the view, also when only a root of it is shown.
+const currentBoard = computed(() => {
+  const id = view.value.startsWith('root:') ? view.value.slice(5).split('|')[0] : view.value.startsWith('board:') ? view.value.slice(6) : null
+  const found = (graph.value.boards ?? []).find(b => b.id === id)
+  return found && found.definition ? found : null
+})
+const boardPanel = ref<'new' | 'edit' | null>(null)
+const lastBoard = ref<string | undefined>(undefined)
+watch(currentBoard, (b) => {
+  if (b) lastBoard.value = b.id
+}, { immediate: true })
+/** A board was made, changed or deleted: look again now, and show the new board when it is not there yet. */
+async function onBoardsChanged(id: string | null) {
+  await refresh()
+  if (id === null && currentBoard.value === null && view.value !== CHANGES_ID) chosen.value = null
+}
 const menuItems = computed(() => [
+  { id: 'new-board', label: 'New board…', icon: 'lucide:plus' },
+  ...(currentBoard.value ? [{ id: 'edit-board', label: `Edit "${currentBoard.value.title}"…`, icon: 'lucide:pencil' }] : []),
+  { id: 'changes', label: 'What changed', icon: 'lucide:history' },
   { id: 'followed', label: `Followed repos (${followed.value.length})`, icon: 'lucide:git-pull-request' },
   { id: 'groups', label: 'Topics and projects', icon: 'lucide:layers' },
   { id: 'hidden', label: `Hidden (${graph.value.hidden.length})`, icon: 'lucide:eye-off' },
 ])
 function onMenu(id: string) {
-  if (id === 'followed') settingsOpen.value = !settingsOpen.value
+  if (id === 'new-board') boardPanel.value = boardPanel.value === 'new' ? null : 'new'
+  else if (id === 'edit-board') boardPanel.value = boardPanel.value === 'edit' ? null : 'edit'
+  else if (id === 'changes') choose(CHANGES_ID)
+  else if (id === 'followed') settingsOpen.value = !settingsOpen.value
   else if (id === 'groups') groupsOpen.value = !groupsOpen.value
   else if (id === 'hidden') choose('hidden')
 }
@@ -545,7 +578,10 @@ const LEGEND = [
                 #[`${e.slot}-label`]
               >
                 <span class="flex min-w-0 flex-1 items-center justify-between gap-2">
-                  <span class="truncate">{{ e.label }}</span>
+                  <span class="truncate">{{ e.label }}<span
+                    v-if="e.status && e.status !== 'ready'"
+                    class="text-xs text-foreground-muted"
+                  > ({{ e.status === 'building' ? 'being built' : 'failed' }})</span></span>
                   <span class="flex shrink-0 items-center gap-1 text-xs text-foreground-muted">
                     {{ e.count }}
                     <PDSBadge
@@ -645,6 +681,24 @@ const LEGEND = [
               heading="The status service does not answer"
               :description="graph.error ?? ''"
             />
+            <PDSCallout
+              v-if="currentBoard?.status === 'building'"
+              class="pointer-events-auto max-w-xl"
+              color="info"
+              appearance="subtle"
+              heading="This board is being built"
+              description="The AI is writing its rules from your description. It shows here in a minute."
+              data-testid="work-board-building"
+            />
+            <PDSCallout
+              v-else-if="currentBoard?.status === 'error'"
+              class="pointer-events-auto max-w-xl"
+              color="danger"
+              appearance="subtle"
+              heading="The board could not be built"
+              :description="currentBoard.error ?? 'No reason was given.'"
+              data-testid="work-board-error"
+            />
             <p
               v-if="showReviewsHint && reviewView"
               class="pointer-events-auto rounded-full border border-border bg-surface px-3 py-1 text-sm shadow-sm"
@@ -661,6 +715,18 @@ const LEGEND = [
             </p>
           </div>
 
+          <WorkChanges
+            v-if="view === CHANGES_ID"
+            :boards="graph.boards ?? []"
+            :initial-board="lastBoard"
+          />
+          <WorkBoardForms
+            v-if="boardPanel === 'new' || (boardPanel === 'edit' && currentBoard)"
+            :mode="boardPanel === 'new' ? 'new' : 'edit'"
+            :board="currentBoard ?? undefined"
+            @close="boardPanel = null"
+            @changed="onBoardsChanged"
+          />
           <aside
             v-if="groupsOpen"
             class="absolute right-3 top-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[min(40rem,calc(100%-1.5rem))] flex-col gap-2 rounded-lg border border-border bg-surface p-3 shadow-lg"

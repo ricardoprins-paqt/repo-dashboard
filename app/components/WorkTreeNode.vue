@@ -41,6 +41,7 @@ const cardCounts = computed(() => {
     : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'} · ${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
   return n.waiting ? `${things} · ${n.waiting} wait for you` : `${things} · nothing waits for you`
 })
+const doneDate = (at: string) => (at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'an unknown day')
 const reviewLabel = computed(() => ({ APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review needed' } as Record<string, string>)[node.value.review ?? ''] ?? '')
 const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
 </script>
@@ -50,7 +51,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
     class="work-node"
     :class="[
       `work-node--${node.kind}`,
-      { 'work-node--waits': node.waitsForYou, 'work-node--critical': node.critical, 'work-node--muted': node.muted, 'work-node--draft': node.draft === true, 'work-node--external': node.external },
+      { 'work-node--done': node.done !== null, 'work-node--waits': node.waitsForYou, 'work-node--critical': node.critical, 'work-node--muted': node.muted, 'work-node--draft': node.draft === true, 'work-node--external': node.external },
     ]"
     :data-testid="`work-node-${node.id}`"
   >
@@ -76,7 +77,14 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
           {{ statusLabel }}
         </PDSBadge>
         <PDSBadge
-          v-if="node.draft !== null"
+          v-if="node.done"
+          size="sm"
+          appearance="outlined"
+        >
+          {{ node.done.what }}
+        </PDSBadge>
+        <PDSBadge
+          v-if="node.draft !== null && !node.done"
           size="sm"
           :appearance="node.draft ? 'outlined' : 'subtle'"
           :color="node.draft ? undefined : 'success'"
@@ -140,6 +148,11 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       >
         {{ node.unfolded ? 'Show fewer branches' : `Show ${node.folded} more branches` }}
       </button>
+      <span
+        v-if="node.done"
+        class="work-node__meta"
+        :title="node.done.note ?? undefined"
+      >{{ node.done.what }} on {{ doneDate(node.done.at) }}<template v-if="node.done.note"> · {{ node.done.note }}</template></span>
       <span
         v-if="node.subtitle || node.since"
         class="work-node__meta"
@@ -390,6 +403,14 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 .work-node--critical {
   border-color: var(--pds-color-danger);
   box-shadow: 0 0 0 2px var(--pds-color-danger);
+}
+
+.work-node--done,
+.work-node--done.work-node--draft {
+  border-style: solid;
+  background: var(--pds-color-background);
+  filter: grayscale(1);
+  opacity: 0.7;
 }
 
 .work-node--muted:not(.work-node--waits):not(.work-node--critical) { opacity: 0.75; }

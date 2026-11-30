@@ -1,6 +1,6 @@
 import type { WorkEdge, WorkEdgeKind, WorkNode, WorkPrInfo, WorkGroupDef, WorkLink } from '../../shared/types/work-tree.ts'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
-import { isBaseBranch, itemRow, prKey, taskPrKeys, workRank } from './work-tree.ts'
+import { isBaseBranch, itemDone, itemRow, prKey, taskPrKeys, workRank } from './work-tree.ts'
 
 /** The PR boards Ricardo asked for: a graph of PRs that answers one question. */
 export interface BoardDef {
@@ -46,6 +46,8 @@ export interface BoardInput {
   conflicts?: Array<[string, string]>
   /** What "Not for me" hid, by node id, with the hideStamp it had then. */
   hidden?: ReadonlyMap<string, string>
+  /** Finished work stays, greyed, when it finished after this time (epoch ms): merged and closed PRs, answered items. */
+  doneSince?: number
   /** Lead nodes that are not repos (topics, projects): made by the caller; `leadOf` says which one a PR hangs under. */
   leads?: WorkNode[]
   leadOf?: (key: string) => string | undefined
@@ -56,7 +58,7 @@ export interface BoardInput {
 const shortRepo = (repo: string) => repo.split('/')[1] ?? repo
 
 const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-  board: null, attach: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
+  board: null, attach: null, done: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
 })
 
 /**
@@ -74,9 +76,12 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
     if (source !== target && !edges.has(id) && !edges.has(`${target}->${source}`)) edges.set(id, { id, source, target, kind })
   }
 
+  const doneSince = input.doneSince ?? Number.POSITIVE_INFINITY
+  /** A PR that is open, or that finished inside the window (it stays, greyed, in its place in the chain). */
+  const visible = (info: WorkPrInfo | undefined) => info !== undefined && (info.state === 'OPEN' || (info.doneAt != null && Date.parse(info.doneAt) >= doneSince))
   const open = (key: string) => {
     const info = input.prs.get(key)
-    return info && info.state === 'OPEN' ? info : undefined
+    return visible(info) ? info : undefined
   }
   const add = (info: WorkPrInfo, external: boolean) => {
     const id = idOf(info.key)
@@ -92,10 +97,11 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       since: info.createdAt,
       draft: info.isDraft,
       review: info.reviewDecision,
-      muted: info.isDraft,
+      muted: info.isDraft && info.state === 'OPEN',
       external,
+      done: info.state === 'OPEN' ? null : { at: info.doneAt ?? '', what: info.state === 'MERGED' ? 'Merged' : 'Closed', note: info.state === 'MERGED' && info.mergedBy ? `by ${info.mergedBy}` : null },
       // His own PR waits for him when changes are requested; a colleague's when his review is asked.
-      waitsForYou: mine ? changes : info.reviewRequested,
+      waitsForYou: info.state !== 'OPEN' ? false : mine ? changes : info.reviewRequested,
       hideStamp: `${info.state}|${info.isDraft}|${info.reviewRequested}|${info.reviewDecision ?? ''}`,
       url: info.url,
       links: [{ label: `${shortRepo(info.repo)} #${info.number}`, url: info.url, route: null }],
@@ -111,7 +117,7 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
 
   // Branched from: the PR whose head is this PR's base, also one that is not on the board (then it is someone else's context).
   const byHead = new Map<string, WorkPrInfo>()
-  for (const info of input.prs.values()) if (info.state === 'OPEN') byHead.set(`${info.repo}:${info.head}`, info)
+  for (const info of input.prs.values()) if (visible(info)) byHead.set(`${info.repo}:${info.head}`, info)
   const parentOf = new Map<string, string>()
   for (const id of [...nodes.keys()]) {
     const info = input.prs.get(id.slice(3, id.lastIndexOf('@')))
@@ -215,8 +221,12 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
 }
 
 /** A topic or project as a lead node: its documents as links, its open decisions as rows. */
-function leadNode(def: BoardDef, group: WorkGroupDef, items: Map<number, InboxItem>): WorkNode {
-  const rows = (group.items ?? []).map(id => items.get(id)).filter((i): i is InboxItem => i !== undefined && i.status === 'open')
+function leadNode(def: BoardDef, group: WorkGroupDef, items: Map<number, InboxItem>, doneSince = Number.POSITIVE_INFINITY): WorkNode {
+  const recent = (i: InboxItem) => {
+    const d = itemDone(i)
+    return d !== null && Date.parse(d.at) >= doneSince
+  }
+  const rows = (group.items ?? []).map(id => items.get(id)).filter((i): i is InboxItem => i !== undefined && (i.status === 'open' || recent(i)))
   return base({
     id: `group:${def.id}:${group.id}`,
     board: def.id,
@@ -225,8 +235,8 @@ function leadNode(def: BoardDef, group: WorkGroupDef, items: Map<number, InboxIt
     subtitle: group.hint ?? null,
     status: 'topic',
     hideStamp: 'group',
-    waitsForYou: rows.length > 0,
-    critical: rows.some(i => i.severity === 'critical'),
+    waitsForYou: rows.some(i => i.status === 'open'),
+    critical: rows.some(i => i.status === 'open' && i.severity === 'critical'),
     items: rows.map(itemRow),
     links: [
       ...(group.docs ?? []).map((d): WorkLink => ({ label: d.label, url: d.url, route: null })),
@@ -259,7 +269,7 @@ export function buildGroupBoard(def: BoardDef, input: GroupBoardInput, orderByWo
     const keys = [...(g.prs ?? []), ...(g.repos ?? []).flatMap(r => input.repoHits.get(repoHitKey(r, g.label)) ?? []), ...(g.cards ?? []).flatMap(c => input.cardPrs.get(c) ?? [])]
     for (const key of keys) if (!owner.has(key)) owner.set(key, `group:${def.id}:${g.id}`)
   }
-  const result = buildPrBoard(def, [...owner.keys()], { ...input, leads: groups.map(g => leadNode(def, g, input.items)), leadOf: key => owner.get(key), orderByWork })
+  const result = buildPrBoard(def, [...owner.keys()], { ...input, leads: groups.map(g => leadNode(def, g, input.items, input.doneSince)), leadOf: key => owner.get(key), orderByWork })
   return result
 }
 
@@ -267,13 +277,19 @@ export function buildGroupBoard(def: BoardDef, input: GroupBoardInput, orderByWo
  * The board of open decisions and questions: one lead per topic or repo, the items under it oldest first, each linked to the task and
  * the PRs it blocks. An item belongs to the topic that lists it, else to the topic of a PR it names, else to the repo of its task.
  */
-export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>): { nodes: WorkNode[], edges: WorkEdge[] } {
+export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>, doneSince = Number.POSITIVE_INFINITY): { nodes: WorkNode[], edges: WorkEdge[] } {
   const nodes = new Map<string, WorkNode>()
   const edges: WorkEdge[] = []
   const rows = tasks.filter(t => t.status !== 'done' && t.status !== 'dropped').flatMap(task => (task.items ?? [])
-    .filter(i => i.status === 'open' && (i.kind === 'decision' || i.kind === 'question') && i.needs_you)
+    .filter((i) => {
+      if (i.kind !== 'decision' && i.kind !== 'question') return false
+      if (i.status === 'open') return i.needs_you
+      const done = itemDone(i)
+      return done !== null && Date.parse(done.at) >= doneSince
+    })
     .map(item => ({ task, item })))
-    .sort((a, b) => a.item.created.localeCompare(b.item.created))
+    // What waits comes first, oldest first; what is done follows, the latest first.
+    .sort((a, b) => Number(a.item.status !== 'open') - Number(b.item.status !== 'open') || (a.item.status === 'open' ? a.item.created.localeCompare(b.item.created) : (itemDone(b.item)!.at).localeCompare(itemDone(a.item)!.at)))
   const topicOfPr = (key: string): WorkGroupDef | undefined => groups.find(g => (g.prs ?? []).includes(key) || (g.repos ?? []).includes(key.split('#')[0]!))
   for (const { task, item } of rows) {
     const named = [...new Set((item.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).filter((k): k is string => k !== null))]
@@ -290,8 +306,9 @@ export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: W
       title: item.title,
       subtitle: `${item.kind === 'question' ? 'Question' : 'Decision'} I-${item.id}${task.session ? ` · session ${task.session}` : ''}`,
       since: item.created,
-      waitsForYou: true,
-      critical: item.severity === 'critical',
+      waitsForYou: item.status === 'open',
+      critical: item.status === 'open' && item.severity === 'critical',
+      done: itemDone(item) ? { at: itemDone(item)!.at, what: item.status === 'answered' ? 'Answered' : 'Closed', note: itemDone(item)!.text } : null,
       items: [itemRow(item)],
       route: `/inbox#I-${item.id}`,
       links: [

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-/* `dark:` follows the theme switch (data-theme on <html>), not the OS setting. */
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* `dark:` follows the mode switch (`.dark` on <html>), not the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 /*
  * Tailwind utilities backed by the PAQT design tokens, so `bg-surface`,
@@ -62,6 +62,12 @@
     -moz-osx-font-smoothing: grayscale;
     /* Anchored targets and focused elements land below the sticky header (AppHeader sets the height). */
     scroll-padding-block-start: calc(var(--app-header-height, 5rem) + 1rem);
+  }
+
+  /* Scrollbars follow the theme through core's scrollbar tokens; `scrollbar-color` is inherited, so nested scroll areas follow too. */
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--pds-color-scrollbar-thumb) var(--pds-color-scrollbar-track);
   }
 
   body {
@@ -130,8 +136,8 @@
     line-height: 1.6;
     overflow-wrap: break-word;
 
-    /* neutral-muted is almost the surface colour in dark, so tint with the text colour instead. */
-    --markdown-tint: color-mix(in oklch, var(--pds-color-foreground) 8%, transparent);
+    /* Inline code and table headers sit slightly below the surface they are on (neutral-muted is almost the surface colour in dark). */
+    --markdown-tint: var(--pds-color-background-muted);
 
     /* Text keeps a readable line length; wide tables and code blocks may use the whole card. */
     & > :not(.table-scroll, pre) { max-width: 52rem; }

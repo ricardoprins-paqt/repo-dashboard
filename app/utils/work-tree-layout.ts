@@ -4,12 +4,8 @@ import type { WorkEdge, WorkNode, WorkNodeKind } from '#shared/types/work-tree'
 /** A node's size on the canvas, by kind; Vue Flow draws the real node at this size. */
 export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> = {
   card: { width: 280, height: 128 },
-  task: { width: 280, height: 128 },
+  repo: { width: 280, height: 96 },
   pr: { width: 280, height: 128 },
-  decision: { width: 280, height: 134 },
-  question: { width: 280, height: 134 },
-  review: { width: 280, height: 134 },
-  conflict: { width: 280, height: 134 },
 }
 
 export interface Size { width: number, height: number }
@@ -22,7 +18,8 @@ export function estimateSize(n: WorkNode): Size {
   const min = NODE_SIZE[n.kind]
   const titleLines = Math.min(3, Math.max(1, Math.ceil(n.title.length / 34)))
   const linkRows = Math.ceil(n.links.length / 3)
-  const extra = (titleLines - 2) * 16 + Math.max(0, linkRows - 1) * 16 + (n.kind === 'card' ? 16 : 0)
+  const rows = Math.min(3, n.items.length) * 32 + (n.items.length > 3 ? 16 : 0) + Math.min(3, n.sessions.length) * 16
+  const extra = (titleLines - 2) * 16 + Math.max(0, linkRows - 1) * 16 + (n.kind !== 'pr' ? 16 : 0) + rows
   return { width: min.width, height: Math.max(min.height, min.height + extra) }
 }
 
@@ -75,8 +72,8 @@ export const groupId = (parent: string) => `group:${parent}`
 function nounOf(leaves: WorkNode[]): string {
   const kinds = new Set(leaves.map(n => n.kind))
   if (kinds.size === 1 && kinds.has('pr')) return 'pull requests'
-  if (kinds.size === 1 && kinds.has('task')) return 'tasks'
-  return [...kinds].every(k => k !== 'pr' && k !== 'task') ? 'items' : 'nodes'
+  if (kinds.size === 1 && kinds.has('repo')) return 'repos'
+  return 'nodes'
 }
 
 /** What waits for Ricardo first, then the oldest. */

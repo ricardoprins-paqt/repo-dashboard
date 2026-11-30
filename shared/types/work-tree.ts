@@ -1,6 +1,28 @@
-/** The work tree page: everything Ricardo is working on as a graph. A child waits for its parent. */
+/**
+ * The work tree page: everything Ricardo is working on as a graph, project first: a card leads to the repos its work touches,
+ * and a repo to its PRs in the order the work goes. Inbox items and tasks are not nodes: they show on the PR or repo they are about.
+ */
 
-export type WorkNodeKind = 'card' | 'task' | 'pr' | 'decision' | 'question' | 'review' | 'conflict'
+export type WorkNodeKind = 'card' | 'repo' | 'pr'
+
+/** An open item that waits for Ricardo, shown as a row on the PR, repo or card it is about. */
+export interface WorkNodeItem {
+  id: number
+  kind: 'decision' | 'question' | 'review' | 'conflict' | 'fyi'
+  title: string
+  critical: boolean
+  /** Opens the item on the inbox. */
+  route: string
+}
+
+/** A task (a Claude session) that works on the PR, repo or card, shown as a line on it. */
+export interface WorkNodeSession {
+  id: number
+  session: number | null
+  status: string
+  title: string
+  route: string
+}
 
 /** A visible link on a node: to the dashboard (route) or to GitHub or another site (url). */
 export interface WorkLink {
@@ -28,11 +50,12 @@ export interface WorkNode {
   muted: boolean
   /** A PR of someone else, or one our work is stacked on without being ours. */
   external: boolean
-  /** More than one item grouped into this node. */
-  count: number
-  /** A card: focused or parked; "reviews", "mine" and "repo" for the groups of GitHub PRs. A task: its status. */
+  /** The open items about this node that wait for Ricardo, and the tasks that work on it. */
+  items: WorkNodeItem[]
+  sessions: WorkNodeSession[]
+  /** A card: focused or parked, or "reviews" and "mine" for the groups of GitHub PRs. A repo: "repo". */
   status: string | null
-  /** A card: how many tasks are under it, and how many things under it wait for Ricardo. */
+  /** A card or repo: how many tasks and PRs are under it, and how many things under it wait for Ricardo. */
   tasks: number
   prs: number
   waiting: number

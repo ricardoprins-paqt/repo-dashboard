@@ -1,10 +1,8 @@
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
 import type { Card } from '../../shared/types/focus.ts'
-import type { WorkEdge, WorkEdgeKind, WorkLink, WorkNode, WorkNodeKind, WorkPrInfo, WorkScope } from '../../shared/types/work-tree.ts'
+import type { WorkEdge, WorkEdgeKind, WorkLink, WorkNode, WorkNodeItem, WorkPrInfo, WorkScope } from '../../shared/types/work-tree.ts'
 
-/** A task with this many open items or more shows them as one node. */
-export const GROUP_ITEMS_FROM = 4
-
+const GITHUB_REPO = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/?$/
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/
 
 /** "org/repo#123" for a PR URL, or null. */
@@ -51,8 +49,6 @@ export function cardOf(task: InboxTask): number | null {
 /** "repo #12" for a PR key. */
 const prLabel = (key: string) => `${key.split('#')[0]!.split('/')[1] ?? key} #${key.split('#')[1]}`
 const prLink = (key: string, info?: WorkPrInfo): WorkLink => ({ label: prLabel(key), url: info?.url ?? `https://github.com/${key.split('#')[0]}/pull/${key.split('#')[1]}`, route: null })
-const itemLink = (id: number): WorkLink => ({ label: `I-${id}`, url: null, route: `/inbox#I-${id}` })
-const taskLink = (id: number): WorkLink => ({ label: `T-${id}`, url: null, route: `/inbox#task-${id}` })
 
 const DEFAULT_BRANCHES = new Set(['main', 'master', 'develop', 'stage', 'staging', 'production', 'lab/main', 'next'])
 
@@ -74,13 +70,28 @@ export interface WorkTreeInput {
   hidden?: ReadonlyMap<string, string>
 }
 
-const kindOfItem = (item: InboxItem): WorkNodeKind => (item.kind === 'fyi' ? 'question' : item.kind)
-const asksQuestion = (item: InboxItem) => item.kind === 'decision' || item.kind === 'question'
+/**
+ * The order the work goes in, by what a PR is about: CI repair, then backend, then frontend, then evidence. Null when the title
+ * and branch say nothing; such PRs sit beside the others.
+ */
+export function workRank(info: Pick<WorkPrInfo, 'title' | 'head'> | undefined): number | null {
+  const text = `${info?.title ?? ''} ${info?.head ?? ''}`.toLowerCase()
+  if (/\b(ci|pipeline|workflows?|lint|ci-repair)\b/.test(text)) return 0
+  if (/\b(backend|back-end|api|server|migrations?|database|db)\b/.test(text)) return 1
+  if (/\b(frontend|front-end|ui|vue|components?|styles?|css|pages?)\b/.test(text)) return 2
+  if (/\b(evidence|videos?|screenshots?|reports?)\b/.test(text)) return 3
+  return null
+}
+
+const isGroup = (n: WorkNode) => n.kind === 'card' || n.kind === 'repo'
+const itemKind = (item: InboxItem): WorkNodeItem['kind'] => item.kind
+const toRow = (item: InboxItem): WorkNodeItem => ({ id: item.id, kind: itemKind(item), title: item.title, critical: item.severity === 'critical', route: `/inbox#I-${item.id}` })
 
 /**
- * The graph: top level the cards (in Ricardo's order) and "Not on a card", under them what waits for what. A child waits for its
- * parent: a stacked PR under the PR it is stacked on, a task under the decision or question it waits for, the PRs of a review
- * under the review, and the two PRs of a conflict under it. Merged and closed PRs, done tasks and answered items are gone.
+ * The graph, project first: the cards in Ricardo's order (and "Reviews for you", "Your other open PRs", "Not on a card"), under a
+ * card the repos its work touches, under a repo its PRs in the order the work goes (the stack, else the kind of work). Inbox items
+ * are rows on the PR or repo they are about, tasks are lines on the PR or repo they work on, and a conflict between PRs is an edge.
+ * Merged and closed PRs, done tasks and answered items are gone.
  */
 export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges: WorkEdge[], hiddenWaiting: number, hiddenIds: string[] } {
   const scope = input.scope ?? 'active'
@@ -95,12 +106,11 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     if (!edges.has(id)) edges.set(id, { id, source, target, kind })
   }
   const node = (n: WorkNode) => {
-    const old = nodes.get(n.id)
-    if (!old) nodes.set(n.id, n)
+    if (!nodes.has(n.id)) nodes.set(n.id, n)
     return nodes.get(n.id)!
   }
   const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
+    subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
   })
 
   // Which tasks are in the picture.
@@ -114,9 +124,12 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
 
   // PRs that are still open (a PR GitHub does not know is kept as open).
   const prOpen = (key: string) => (input.prs.get(key)?.state ?? 'OPEN') === 'OPEN'
+  const repoOfKey = (key: string) => key.split('#')[0]!
+  const shortToFull = new Map<string, string>()
+  for (const info of input.prs.values()) shortToFull.set(info.repo.split('/')[1] ?? info.repo, info.repo)
+  const fullRepo = (repo: string | null | undefined): string | null => (!repo ? null : repo.includes('/') ? repo : (shortToFull.get(repo) ?? repo))
 
-  // The items that wait for Ricardo, per PR, to mark the PR.
-  const reviewOfPr = new Set<string>()
+  const cardOfRepo = new Map<string, string>()
   const ensureCard = (card: WorkTreeInput['cards'][number]): string => {
     node(base({
       id: `card:${card.id}`,
@@ -128,19 +141,25 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
       route: '/focus',
       links: [{ label: 'On the focus page', url: null, route: '/focus' }, ...(card.links ?? []).filter(l => l.url).map(l => ({ label: l.label || l.url, url: l.url, route: null }))],
     }))
+    // A GitHub repo in the card's links is a project of the card, also while it has no PR of its own yet.
+    for (const link of card.links ?? []) {
+      const repo = GITHUB_REPO.exec(link.url ?? '')?.[1]
+      if (!repo) continue
+      repoNode(`card:${card.id}`, repo)
+      if (!cardOfRepo.has(repo)) cardOfRepo.set(repo, `card:${card.id}`)
+    }
     return `card:${card.id}`
   }
   const cardNodeFor = (task: InboxTask): string => {
     const id = cardOf(task)
     const card = id !== null ? cardById.get(id) : undefined
-    return card ? ensureCard(card) : 'card:none'
+    if (card) return ensureCard(card)
+    node(base({ id: 'card:none', kind: 'card', title: 'Not on a card', muted: true, status: 'none', route: '/focus' }))
+    return 'card:none'
   }
 
-  // Who refers to a PR: the tasks that mention it and the items about it.
-  const prTasks = new Map<string, Set<number>>()
-  const prItems = new Map<string, Set<number>>()
-  const mention = (map: Map<string, Set<number>>, key: string, id: number) => map.set(key, (map.get(key) ?? new Set<number>()).add(id))
-
+  /** The PRs of each repo node, in the order they were found; the chain is built from them at the end. */
+  const prsOfRepo = new Map<string, Set<string>>()
   const prNode = (key: string, external: boolean): string => {
     const info = input.prs.get(key)
     const id = `pr:${key}`
@@ -155,208 +174,163 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
       external,
       hideStamp: `${info?.state ?? '?'}|${info?.isDraft ?? '?'}|${info?.reviewRequested ?? '?'}|${info?.reviewDecision ?? ''}`,
       url: info?.url ?? `https://github.com/${repo}/pull/${number}`,
+      links: [prLink(key, info)],
     }))
     return id
   }
-
-  for (const task of tasks) {
-    const taskId = `task:${task.id}`
-    const items = waitingItems(task)
-    const grouped = items.length >= GROUP_ITEMS_FROM
+  const repoNode = (parent: string, repo: string, muted = false): string => {
+    const id = `repo:${parent}:${repo}`
+    const [org, name] = repo.includes('/') ? repo.split('/') as [string, string] : ['', repo]
     node(base({
-      id: taskId,
-      kind: 'task',
-      title: task.title,
-      subtitle: `${task.session ? `Session ${task.session} · ` : ''}${task.status}`,
-      session: task.session,
-      since: task.updated,
-      muted: task.status === 'parked',
-      status: task.status,
-      route: `/inbox#task-${task.id}`,
-      links: [
-        taskLink(task.id),
-        ...taskPrKeys(task).filter(prOpen).slice(0, 4).map(k => prLink(k, input.prs.get(k))),
-        ...(task.links ?? []).filter(l => l.url && !prKey(l.url)).slice(0, 2).map(l => ({ label: l.label || l.url, url: l.url, route: null })),
-      ],
+      id,
+      kind: 'repo',
+      title: name,
+      subtitle: org || null,
+      status: 'repo',
+      muted,
+      hideStamp: 'group',
+      url: org ? `https://github.com/${repo}/pulls` : null,
     }))
-    const card = cardNodeFor(task)
-
-    // The PRs of the task.
-    const keys = taskPrKeys(task).filter(prOpen)
-    for (const key of keys) {
-      prNode(key, false)
-      mention(prTasks, key, task.id)
-      edge(taskId, `pr:${key}`, 'structure')
-    }
-
-    // The items that wait for Ricardo.
-    const waits: string[] = []
-    const make = (list: InboxItem[], id: string, count: number) => {
-      const first = list[0]!
-      const critical = list.some(i => i.severity === 'critical')
-      const kind: WorkNodeKind = list.find(asksQuestion) ? kindOfItem(list.find(asksQuestion)!) : kindOfItem(first)
-      node(base({
-        id,
-        kind,
-        title: count > 1 ? `${count} items wait for you` : first.title,
-        subtitle: count > 1 ? `Session ${task.session ?? '?'}` : `I-${first.id}${task.session ? ` · session ${task.session}` : ''}`,
-        session: task.session,
-        since: list.reduce((a, i) => (i.created < a ? i.created : a), first.created),
-        waitsForYou: true,
-        critical,
-        count,
-        hideStamp: list.map(i => `${i.id}:${i.status}:${i.updated}`).join(','),
-        route: `/inbox#I-${first.id}`,
-        links: [
-          ...list.slice(0, 4).map(i => itemLink(i.id)),
-          taskLink(task.id),
-          ...[...new Set(list.flatMap(i => (i.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).filter((k): k is string => k !== null && prOpen(k))))].slice(0, 4).map(k => prLink(k, input.prs.get(k))),
-        ],
-      }))
-      // The PRs the items are about.
-      for (const item of list) {
-        for (const a of item.anchors ?? []) {
-          const key = a.type === 'pr' ? prKey(a.url) : null
-          if (!key || !prOpen(key)) continue
-          prNode(key, false)
-          mention(prItems, key, item.id)
-          const nodeKind = kindOfItem(item)
-          if (nodeKind === 'review') reviewOfPr.add(key)
-          edge(id, `pr:${key}`, item.kind === 'conflict' ? 'conflict' : 'waits')
-        }
-      }
-    }
-    if (grouped) {
-      const id = `items:${task.id}`
-      make(items, id, items.length)
-      waits.push(id)
-    }
-    else {
-      for (const item of items) {
-        const id = `item:${item.id}`
-        make([item], id, 1)
-        waits.push(id)
-      }
-    }
-
-    // A task that waits for a decision or a question hangs under it; the other items hang under the task.
-    const blocking = waits.filter((id) => {
-      const n = nodes.get(id)!
-      return n.kind === 'decision' || n.kind === 'question'
-    })
-    if (blocking.length) {
-      for (const id of blocking) {
-        edge(card, id, 'structure')
-        edge(id, taskId, 'waits')
-      }
-    }
-    else {
-      edge(card, taskId, 'structure')
-    }
-    for (const id of waits) if (!blocking.includes(id)) edge(taskId, id, 'structure')
+    edge(parent, id, 'structure')
+    if (!prsOfRepo.has(id)) prsOfRepo.set(id, new Set())
+    return id
   }
+  /** The PR hangs under the repo node, which orders its PRs later. */
+  const placePr = (repoId: string, key: string, external: boolean): string => {
+    const id = prNode(key, external)
+    prsOfRepo.get(repoId)!.add(key)
+    return id
+  }
+  const addItem = (nodeId: string, item: InboxItem) => {
+    const n = nodes.get(nodeId)!
+    if (!n.items.some(i => i.id === item.id)) n.items.push(toRow(item))
+    if (item.severity === 'critical') n.critical = true
+  }
+  const addSession = (nodeId: string, task: InboxTask) => {
+    const n = nodes.get(nodeId)!
+    if (!n.sessions.some(t => t.id === task.id)) n.sessions.push({ id: task.id, session: task.session, status: task.status, title: task.title, route: `/inbox#task-${task.id}` })
+  }
+  const taskCard = new Map<number, string>()
 
-  // GitHub as a second source: PRs that wait for Ricardo's review and his own open PRs that no task mentions. A PR hangs under the
-  // task whose branch it is (same repo and branch); the others go under "Reviews for you" or "Your other open PRs", per repo.
-  const branchTask = new Map<string, string>()
+  for (const card of input.cards) if (card.status === 'focused') ensureCard(card)
+
   for (const task of tasks) {
-    if (task.repo && task.branch) {
-      branchTask.set(`${task.repo.includes('/') ? task.repo : ''}|${task.repo.split('/').pop()}|${task.branch}`, `task:${task.id}`)
+    const card = cardNodeFor(task)
+    taskCard.set(task.id, card)
+    const items = waitingItems(task)
+    const keys = taskPrKeys(task).filter(prOpen)
+    const taskRepo = fullRepo(task.repo) ?? (keys[0] ? repoOfKey(keys[0]) : null)
+
+    // The PRs of the task, under their repo.
+    for (const key of keys) placePr(repoNode(card, repoOfKey(key)), key, false)
+
+    // The task is a line on the PR of its branch, else on its only PR, else on its repo, else on the card.
+    const branchPr = task.branch ? keys.find(k => input.prs.get(k)?.head === task.branch) : undefined
+    const target = branchPr ?? (keys.length === 1 ? keys[0] : undefined)
+    addSession(target ? `pr:${target}` : taskRepo ? repoNode(card, taskRepo) : card, task)
+
+    // Each item that waits for Ricardo is a row on the PR it names, else on the repo of its task, else on the card.
+    for (const item of items) {
+      const named = [...new Set((item.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).filter((k): k is string => k !== null && prOpen(k)))]
+      for (const key of named) placePr(repoNode(card, repoOfKey(key)), key, false)
+      if (named[0]) {
+        addItem(`pr:${named[0]}`, item)
+        nodes.get(`pr:${named[0]}`)!.waitsForYou = true
+        // A conflict between two PRs, or an item that waits for a PR in another repo: a dashed edge between the PRs.
+        if (named[1]) edge(`pr:${named[0]}`, `pr:${named[1]}`, item.kind === 'conflict' ? 'conflict' : 'waits')
+      }
+      else {
+        const home = taskRepo ? repoNode(card, taskRepo) : card
+        addItem(home, item)
+        nodes.get(home)!.waitsForYou = true
+      }
     }
   }
-  const taskOfBranch = (info: WorkPrInfo): string | undefined => {
-    const short = info.repo.split('/')[1] ?? info.repo
-    return branchTask.get(`${info.repo}|${short}|${info.head}`) ?? branchTask.get(`|${short}|${info.head}`)
+
+  // GitHub as a second source: PRs that wait for Ricardo's review and his own open PRs that no task mentions. A PR goes under the repo
+  // of the task whose branch it is (same repo and branch); the others under "Reviews for you" or "Your other open PRs", per repo.
+  const branchTask = new Map<string, InboxTask>()
+  for (const task of tasks) {
+    if (task.repo && task.branch) branchTask.set(`${fullRepo(task.repo)}|${task.branch}`, task)
   }
-  /** Per repo while there are few repos; with many repos the PRs sit in one group (each says its repo), so the row stays short. */
-  const PER_REPO_UP_TO = 4
-  const placeGithub = (keys: string[], root: { id: string, title: string, status: 'reviews' | 'mine' }) => {
-    const loose: WorkPrInfo[] = []
+  const placeGithub = (keys: string[], root: { id: string, title: string, status: 'reviews' | 'mine' }, ready = true) => {
     for (const key of keys) {
       const info = input.prs.get(key)
-      if (!info || info.state !== 'OPEN') continue
-      const own = nodes.has(`pr:${key}`)
-      const id = prNode(key, root.status === 'reviews')
-      if (root.status === 'reviews') nodes.get(id)!.waitsForYou = true
-      if (own) continue
-      const task = taskOfBranch(info)
-      if (task && nodes.has(task)) edge(task, id, 'structure')
-      else loose.push(info)
-    }
-    if (!loose.length) return
-    node(base({ id: root.id, kind: 'card', title: root.title, status: root.status, muted: root.status === 'mine', route: null }))
-    const repos = [...new Set(loose.map(i => i.repo))]
-    for (const info of loose) {
-      const id = `pr:${info.key}`
-      if (repos.length > PER_REPO_UP_TO) {
-        edge(root.id, id, 'structure')
+      if (!info || info.state !== 'OPEN' || nodes.has(`pr:${key}`)) continue
+      const task = branchTask.get(`${info.repo}|${info.head}`)
+      const card = (task ? taskCard.get(task.id) : undefined) ?? cardOfRepo.get(info.repo)
+      if (card) {
+        placePr(repoNode(card, info.repo), key, false)
         continue
       }
-      const repoId = `${root.id}:${info.repo}`
-      node(base({ id: repoId, kind: 'card', title: info.repo.split('/')[1] ?? info.repo, subtitle: info.repo.split('/')[0] ?? null, status: 'repo', muted: root.status === 'mine', hideStamp: 'group' }))
-      edge(root.id, repoId, 'structure')
-      edge(repoId, id, 'structure')
+      node(base({ id: root.id, kind: 'card', title: root.title, status: root.status, muted: root.status === 'mine', route: null }))
+      const id = placePr(repoNode(root.id, info.repo, root.status === 'mine'), key, root.status === 'reviews')
+      if (root.status === 'reviews' && ready) nodes.get(id)!.waitsForYou = true
     }
   }
-  // Colleagues' drafts are not ready: they sit quietly in one group of the reviews view, without the "waits for you" mark.
-  const placeDrafts = (keys: string[]) => {
-    const drafts = keys.filter(k => input.prs.get(k)?.state === 'OPEN' && !nodes.has(`pr:${k}`))
-    if (!drafts.length) return
-    node(base({ id: 'reviews', kind: 'card', title: 'Reviews for you', status: 'reviews' }))
-    node(base({ id: 'reviews:drafts', kind: 'card', title: 'Colleague drafts (not ready)', status: 'repo', muted: true, hideStamp: 'group' }))
-    edge('reviews', 'reviews:drafts', 'structure')
-    for (const key of drafts) edge('reviews:drafts', prNode(key, true), 'structure')
-  }
-  placeDrafts(input.github?.drafts ?? [])
+  // Colleagues' drafts are not ready: they sit quietly under their repo, without the "waits for you" mark.
+  placeGithub((input.github?.drafts ?? []).filter(k => input.prs.get(k)?.state === 'OPEN'), { id: 'reviews', title: 'Reviews for you', status: 'reviews' }, false)
   // A review request counts when it is him who is asked, not a team.
   const explicit = (input.github?.requested ?? []).filter(k => input.prs.get(k)?.reviewRequested)
   placeGithub([...new Set([...(input.github?.reviews ?? []), ...explicit])], { id: 'reviews', title: 'Reviews for you', status: 'reviews' })
   placeGithub(input.github?.mine ?? [], { id: 'mine', title: 'Your other open PRs', status: 'mine' })
 
-  // A PR stacked on another PR hangs under it, also when that PR is not ours.
+  // Ricardo has to review: asked on GitHub.
+  for (const n of nodes.values()) if (n.kind === 'pr' && input.prs.get(n.id.slice(3))?.reviewRequested) n.waitsForYou = true
+
+  // The PRs of each repo as a chain. The stack decides (PR B's base is PR A's head, also when A is not ours); then the kind of work
+  // (CI repair, backend, frontend, evidence), when there are at least two kinds; the rest sit side by side under the repo.
   const byHead = new Map<string, WorkPrInfo>()
   for (const info of input.prs.values()) if (info.state === 'OPEN') byHead.set(`${info.repo}:${info.head}`, info)
-  for (const id of [...nodes.keys()].filter(k => k.startsWith('pr:'))) {
-    const info = input.prs.get(id.slice(3))
-    if (!info || isBaseBranch(info.base)) continue
+  const stackParent = (key: string): WorkPrInfo | undefined => {
+    const info = input.prs.get(key)
+    if (!info || isBaseBranch(info.base)) return undefined
     const parent = byHead.get(`${info.repo}:${info.base}`)
-    if (!parent || parent.key === info.key) continue
-    const parentId = prNode(parent.key, !nodes.has(`pr:${parent.key}`) || nodes.get(`pr:${parent.key}`)!.external)
-    edge(parentId, id, 'stacked')
-    // The task reaches this PR through its parent when the parent is the task's own PR too.
-    for (const e of [...edges.values()]) {
-      if (e.target === id && e.kind === 'structure' && e.source.startsWith('task:') && edges.has(`${e.source}->${parentId}`)) edges.delete(e.id)
+    return parent && parent.key !== key ? parent : undefined
+  }
+  for (const [repoId, set] of prsOfRepo) {
+    for (const key of set) {
+      const seen = new Set<string>()
+      let parent = stackParent(key)
+      while (parent && !seen.has(parent.key)) {
+        seen.add(parent.key)
+        if (!set.has(parent.key)) placePr(repoId, parent.key, !nodes.has(`pr:${parent.key}`) || nodes.get(`pr:${parent.key}`)!.external)
+        parent = stackParent(parent.key)
+      }
+    }
+    const order = [...set].sort((a, b) => {
+      const ra = workRank(input.prs.get(a)) ?? 9
+      const rb = workRank(input.prs.get(b)) ?? 9
+      return ra - rb || (input.prs.get(a)?.createdAt ?? '').localeCompare(input.prs.get(b)?.createdAt ?? '') || a.localeCompare(b)
+    })
+    const ranked = order.filter(k => workRank(input.prs.get(k)) !== null)
+    const byKind = new Set(ranked.map(k => workRank(input.prs.get(k)))).size >= 2
+    for (const key of order) {
+      const parent = stackParent(key)
+      if (parent && set.has(parent.key)) {
+        edge(`pr:${parent.key}`, `pr:${key}`, 'stacked')
+        continue
+      }
+      const rank = workRank(input.prs.get(key))
+      const before = byKind && rank !== null ? ranked.filter(k => (workRank(input.prs.get(k)) ?? 9) < rank).at(-1) : undefined
+      edge(before ? `pr:${before}` : repoId, `pr:${key}`, 'structure')
     }
   }
 
-  // The links of a PR: itself, the tasks that mention it and the items about it.
-  for (const [id, n] of nodes) {
-    if (n.kind !== 'pr') continue
-    const key = id.slice(3)
-    n.links = [prLink(key, input.prs.get(key)), ...[...(prTasks.get(key) ?? [])].slice(0, 3).map(taskLink), ...[...(prItems.get(key) ?? [])].slice(0, 3).map(itemLink)]
-  }
-
-  // Ricardo has to review: asked on GitHub, or an open review item names the PR.
-  for (const [id, n] of nodes) {
-    if (n.kind !== 'pr') continue
-    const info = input.prs.get(id.slice(3))
-    if (info?.reviewRequested || reviewOfPr.has(id.slice(3))) n.waitsForYou = true
-  }
-
-  // "Not for me": what Ricardo hid stays out while it has the stamp it had then. An item or a PR goes alone (what hung under it
-  // hangs under its parents now); a group of PRs takes the PRs only it leads to.
+  // "Not for me": what Ricardo hid stays out while it has the stamp it had then. A PR goes alone (what hung under it hangs under its
+  // parents now); a repo takes the PRs only it leads to.
   const hiddenIds: string[] = []
   const gone = new Set<string>()
   const hiddenNow = [...(input.hidden ?? new Map<string, string>())].filter(([id, stamp]) => {
     const n = nodes.get(id)
     return n !== undefined && n.hideStamp !== '' && n.hideStamp === stamp
   }).map(([id]) => id)
-  for (const id of hiddenNow.filter(i => nodes.get(i)!.kind !== 'card')) {
+  for (const id of hiddenNow.filter(i => !isGroup(nodes.get(i)!))) {
     const all = [...edges.values()]
     for (const parent of all.filter(e => e.target === id)) for (const child of all.filter(e => e.source === id)) edge(parent.source, child.target, child.kind)
     gone.add(id)
   }
-  for (const id of hiddenNow.filter(i => nodes.get(i)!.kind === 'card')) {
+  for (const id of hiddenNow.filter(i => isGroup(nodes.get(i)!))) {
     gone.add(id)
     let grew = true
     while (grew) {
@@ -381,14 +355,15 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
   // Every focused card has a place, also when nothing is open under it.
   for (const card of input.cards) if (card.status === 'focused') ensureCard(card)
 
-  // What is under each card: its tasks, and how many things under it wait for Ricardo.
+  // What is under each card and repo: its tasks and PRs, and how many things under it wait for Ricardo (a PR once, however many
+  // items it has; an item on the node itself).
   const below = (from: string) => {
     const seen = new Set<string>()
     const queue = [from]
     while (queue.length) {
       const id = queue.shift()!
       for (const e of edges.values()) {
-        if (e.source === id && !seen.has(e.target)) {
+        if (e.source === id && e.kind !== 'waits' && e.kind !== 'conflict' && !seen.has(e.target)) {
           seen.add(e.target)
           queue.push(e.target)
         }
@@ -396,15 +371,16 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     }
     return [...seen].map(id => nodes.get(id)).filter((n): n is WorkNode => n !== undefined)
   }
-  const countFor = (cardNode: WorkNode) => {
-    const under = below(cardNode.id)
-    cardNode.tasks = under.filter(n => n.kind === 'task').length
-    cardNode.prs = under.filter(n => n.kind === 'pr').length
-    cardNode.waiting = under.filter(n => n.waitsForYou).length
+  const countFor = (group: WorkNode) => {
+    const under = below(group.id)
+    const all = [group, ...under]
+    group.tasks = new Set(all.flatMap(n => n.sessions.map(t => t.id))).size
+    group.prs = under.filter(n => n.kind === 'pr').length
+    group.waiting = group.items.length + under.filter(n => (n.kind === 'pr' && n.waitsForYou) || (n.kind === 'repo' && n.items.length > 0)).reduce((sum, n) => sum + (n.kind === 'pr' ? 1 : n.items.length), 0)
   }
-  for (const n of nodes.values()) if (n.kind === 'card') countFor(n)
+  for (const n of nodes.values()) if (isGroup(n)) countFor(n)
 
-  // The tops: the cards in Ricardo's order, then "Not on a card".
+  // The tops: the cards in Ricardo's order, then the GitHub groups, then "Not on a card".
   const roots: WorkNode[] = []
   for (const card of [...input.cards].sort((a, b) => a.position - b.position)) {
     const n = nodes.get(`card:${card.id}`)
@@ -414,16 +390,16 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     const n = nodes.get(id)
     if (n) roots.push(n)
   }
-  if ([...edges.values()].some(e => e.source === 'card:none')) {
-    const none = base({ id: 'card:none', kind: 'card', title: 'Not on a card', muted: true, status: 'none', route: '/focus' })
+  const none = nodes.get('card:none')
+  if (none) {
     countFor(none)
     roots.push(none)
   }
   const rootIds = new Set(roots.map(n => n.id))
   const rest = [...nodes.values()].filter(n => !rootIds.has(n.id))
   const ordered = [...roots, ...rest]
-  // A dependency drawn twice is noise: when a node already hangs under a child of X (#261 under #260 under the task), the
-  // plain "belongs to" edge X -> node is left out. Edges that say something (waits, stacked, conflict) always stay.
+  // A dependency drawn twice is noise: when a node already hangs under a child of X, the plain "belongs to" edge X -> node is left
+  // out. Edges that say something (waits, stacked, conflict) always stay.
   const outgoing = new Map<string, string[]>()
   for (const e of edges.values()) outgoing.set(e.source, [...(outgoing.get(e.source) ?? []), e.target])
   const reachableWithout = (from: string, to: string, skip: string): boolean => {

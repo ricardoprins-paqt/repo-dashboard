@@ -11,13 +11,11 @@ const props = defineProps<NodeProps<WorkNode>>()
 
 const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 'info' | undefined }> = {
   card: { label: 'Card', color: undefined },
-  task: { label: 'Task', color: undefined },
+  repo: { label: 'Repo', color: undefined },
   pr: { label: 'PR', color: 'info' },
-  decision: { label: 'Decision', color: 'warning' },
-  question: { label: 'Question', color: 'warning' },
-  review: { label: 'Review', color: 'info' },
-  conflict: { label: 'Conflict', color: 'danger' },
 }
+const ITEM_LABEL = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', fyi: 'FYI' } as const
+const ROWS_SHOWN = 3
 
 const NuxtLink = resolveComponent('NuxtLink')
 const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
@@ -29,10 +27,10 @@ const titleLink = computed<WorkLink>(() => ({ label: node.value.title, url: node
 const hasTitleLink = computed(() => titleLink.value.url !== null || titleLink.value.route !== null)
 const cardCounts = computed(() => {
   const n = node.value
-  if (n.kind !== 'card') return null
-  const things = n.status === 'reviews' || n.status === 'mine' || n.status === 'repo'
+  if (n.kind === 'pr') return null
+  const things = n.kind === 'repo' || n.status === 'reviews' || n.status === 'mine'
     ? `${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
-    : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'}`
+    : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'} · ${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
   return n.waiting ? `${things} · ${n.waiting} wait for you` : `${things} · nothing waits for you`
 })
 const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
@@ -130,6 +128,55 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       >
         Not for me
       </button>
+      <ul
+        v-if="node.items.length"
+        class="work-node__rows"
+        aria-label="Waiting for you"
+      >
+        <li
+          v-for="item in node.items.slice(0, ROWS_SHOWN)"
+          :key="item.id"
+        >
+          <NuxtLink
+            :to="item.route"
+            class="work-row"
+            :class="{ 'work-row--critical': item.critical }"
+            :title="item.title"
+          >
+            <strong>{{ item.critical ? 'Critical ' : '' }}{{ ITEM_LABEL[item.kind] }}:</strong> {{ item.title }}
+          </NuxtLink>
+        </li>
+        <li
+          v-if="node.items.length > ROWS_SHOWN"
+          class="work-node__meta"
+        >
+          +{{ node.items.length - ROWS_SHOWN }} more
+        </li>
+      </ul>
+      <ul
+        v-if="node.sessions.length"
+        class="work-node__rows work-node__rows--sessions"
+        aria-label="Tasks"
+      >
+        <li
+          v-for="t in node.sessions.slice(0, ROWS_SHOWN)"
+          :key="t.id"
+        >
+          <NuxtLink
+            :to="t.route"
+            class="work-link"
+            :title="t.title"
+          >
+            {{ t.session ? `Session ${t.session}` : `T-${t.id}` }} · {{ t.status }}
+          </NuxtLink>
+        </li>
+        <li
+          v-if="node.sessions.length > ROWS_SHOWN"
+          class="work-node__meta"
+        >
+          +{{ node.sessions.length - ROWS_SHOWN }} more tasks
+        </li>
+      </ul>
       <span
         v-if="node.links.length"
         class="work-node__links"
@@ -154,10 +201,6 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
             class="work-link"
           >{{ l.label }}</NuxtLink>
         </template>
-        <span
-          v-if="node.count > node.links.filter(x => x.label.startsWith('I-')).length && node.count > 1"
-          class="work-node__meta"
-        >+{{ node.count - node.links.filter(x => x.label.startsWith('I-')).length }} more in the inbox</span>
       </span>
     </div>
     <Handle
@@ -283,12 +326,32 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   border-inline-start-color: var(--pds-color-foreground);
 }
 
-.work-node--task { border-inline-start-color: var(--pds-color-border-hover); }
+.work-node--repo { border-inline-start-color: var(--pds-color-border-hover); }
 .work-node--pr { border-inline-start-color: var(--pds-color-info); }
-.work-node--decision,
-.work-node--question { border-inline-start-color: var(--pds-color-warning); }
-.work-node--review { border-inline-start-color: var(--pds-color-info); }
-.work-node--conflict { border-inline-start-color: var(--pds-color-danger); }
+
+.work-node__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-row {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: inherit;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.work-row--critical { color: var(--pds-color-danger-text, var(--pds-color-foreground)); }
 
 /* What waits for Ricardo: a thick brand outline on every side, so it stands out from afar. */
 .work-node--waits {

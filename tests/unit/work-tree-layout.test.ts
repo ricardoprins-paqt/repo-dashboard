@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { WorkEdge, WorkNode, WorkNodeKind } from '../../shared/types/work-tree'
 import { estimateSize, foldWideParents, FOLD_FROM, groupId, GROUP_FROM, layoutWorkTree, roundedPath } from '../../app/utils/work-tree-layout'
 
-const node = (id: string, kind: WorkNodeKind = 'task'): WorkNode => ({
-  id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, count: 1, status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null,
+const node = (id: string, kind: WorkNodeKind = 'repo'): WorkNode => ({
+  id, kind, title: id, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null,
 })
 const edge = (source: string, target: string): WorkEdge => ({ id: `${source}->${target}`, source, target, kind: 'structure' })
 

@@ -24,7 +24,7 @@ const POLL_MS = 45_000
 const scope = ref<WorkScope>('active')
 const { data, refresh, status } = await useFetch<WorkTreeResponse>('/api/work-tree', { query: { scope }, lazy: true, server: false })
 
-const graph = computed(() => data.value ?? { available: true, nodes: [], edges: [], scope: scope.value, hiddenWaiting: 0, generatedAt: '' } as WorkTreeResponse)
+const graph = computed(() => data.value ?? { available: true, nodes: [], edges: [], scope: scope.value, hiddenWaiting: 0, followedRepos: [], hidden: [], generatedAt: '' } as unknown as WorkTreeResponse)
 const waiting = computed(() => graph.value.nodes.filter(n => n.waitsForYou).length)
 /** What waits for Ricardo in the view that is shown. */
 const waitingShown = computed(() => shown.value.nodes.filter(n => n.waitsForYou).length)
@@ -67,10 +67,11 @@ onMounted(() => {
   }
 })
 
-interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean }
+interface ViewOption { id: string, label: string, tasks: number, waiting: number, muted: boolean, reviews: boolean, hiddenCount?: number }
 const views = computed<ViewOption[]>(() => [
   ...graph.value.nodes.filter(n => n.kind === 'card' && !graph.value.edges.some(e => e.target === n.id)).map(n => ({ id: n.id, label: n.title, tasks: n.tasks, waiting: n.waiting, muted: n.muted, reviews: n.status === 'reviews' })),
   { id: 'all', label: 'All', tasks: graph.value.nodes.filter(n => n.kind === 'task').length, waiting: waiting.value, muted: false, reviews: false },
+  { id: 'hidden', label: 'Hidden', tasks: 0, waiting: 0, muted: false, reviews: false, hiddenCount: graph.value.hidden.length },
 ])
 const view = computed(() => {
   const wanted = chosen.value ?? remembered.value
@@ -105,11 +106,36 @@ function treeOf(g: WorkTreeResponse, cardId: string): WorkTreeResponse {
   }
   return { ...g, nodes: g.nodes.filter(n => keep.has(n.id)), edges: g.edges.filter(e => keep.has(e.source) && keep.has(e.target)) }
 }
-const shown = computed(() => (view.value === 'all' ? graph.value : treeOf(graph.value, view.value)))
+const shown = computed(() => (view.value === 'all' ? graph.value : view.value === 'hidden' ? { ...graph.value, nodes: [], edges: [] } : treeOf(graph.value, view.value)))
 
 const nodes = ref<Node<WorkNode | LayoutGroup>[]>([])
 const edges = ref<Edge[]>([])
 const { fitView, onNodesInitialized, getNodes } = useVueFlow()
+
+// "Not for me" and the followed repos are kept by the server, the same on every device.
+const actionError = ref<string | null>(null)
+async function post(url: string, body: Record<string, unknown>) {
+  actionError.value = null
+  try {
+    await $fetch(url, { method: 'POST', body, headers: { 'X-LSS-Action': '1' } })
+    await refresh()
+  }
+  catch (e) {
+    actionError.value = (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? (e as Error).message
+  }
+}
+provide('workTreeHide', (n: WorkNode) => void post('/api/work-tree/hide', { id: n.id, stamp: n.hideStamp, kind: n.status === 'repo' ? 'repo' : n.kind, title: n.title, url: n.url, route: n.route }))
+const showAgain = (id: string) => post('/api/work-tree/unhide', { id })
+const settingsOpen = ref(false)
+const newRepo = ref('')
+const followed = computed(() => graph.value.followedRepos)
+const saveRepos = (repos: string[]) => post('/api/work-tree/settings', { followedRepos: repos })
+async function addRepo() {
+  const repo = newRepo.value.trim()
+  if (!repo) return
+  await saveRepos([...followed.value, repo])
+  if (!actionError.value) newRepo.value = ''
+}
 
 // Grids with many leaves show two rows, and a parent with many branches shows twelve, until they are unfolded.
 const expanded = ref(new Set<string>())
@@ -264,6 +290,16 @@ const LEGEND = [
         >
           Refresh
         </PDSButton>
+        <PDSButton
+          size="sm"
+          appearance="outlined"
+          :aria-expanded="settingsOpen ? 'true' : 'false'"
+          aria-controls="work-tree-settings"
+          data-testid="work-tree-settings-button"
+          @click="settingsOpen = !settingsOpen"
+        >
+          Followed repos ({{ followed.length }})
+        </PDSButton>
       </div>
 
       <div
@@ -282,7 +318,9 @@ const LEGEND = [
           :data-testid="`work-view-${v.id}`"
           @click="choose(v.id)"
         >
-          {{ short(v.label) }}<template v-if="v.reviews && v.waiting">
+          {{ short(v.label) }}<template v-if="v.hiddenCount !== undefined">
+            ({{ v.hiddenCount }})
+          </template><template v-else-if="v.reviews && v.waiting">
             · {{ v.waiting }} to review
           </template><template v-else-if="v.waiting">
             · {{ v.waiting }} wait
@@ -320,7 +358,121 @@ const LEGEND = [
         :description="`PRs show without titles and stacking. ${graph.githubError}`"
       />
 
+      <section
+        v-if="settingsOpen"
+        id="work-tree-settings"
+        class="rounded-lg border border-border bg-surface p-3"
+        aria-label="Followed repos"
+        data-testid="work-tree-settings"
+      >
+        <p class="mb-2 text-sm">
+          Colleague PRs in these repos always show. In other repos (outside paqtdesign, where all show) a colleague PR only shows when your review is asked on it.
+        </p>
+        <ul class="mb-2 flex flex-wrap gap-2">
+          <li
+            v-for="repo in followed"
+            :key="repo"
+            class="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-sm"
+          >
+            {{ repo }}
+            <button
+              type="button"
+              class="text-foreground-muted underline"
+              :aria-label="`Stop following ${repo}`"
+              @click="saveRepos(followed.filter(r => r !== repo))"
+            >
+              remove
+            </button>
+          </li>
+          <li
+            v-if="!followed.length"
+            class="text-sm text-foreground-muted"
+          >
+            No repos followed.
+          </li>
+        </ul>
+        <form
+          class="flex flex-wrap items-center gap-2"
+          @submit.prevent="addRepo"
+        >
+          <label
+            class="text-sm"
+            for="work-tree-new-repo"
+          >Add a repo</label>
+          <input
+            id="work-tree-new-repo"
+            v-model="newRepo"
+            class="rounded border border-border bg-background px-2 py-1 text-sm"
+            placeholder="org/repo"
+            autocomplete="off"
+          >
+          <PDSButton
+            size="sm"
+            type="submit"
+          >
+            Add
+          </PDSButton>
+        </form>
+      </section>
+
+      <p
+        v-if="actionError"
+        role="alert"
+        class="text-sm text-danger-text"
+      >
+        {{ actionError }}
+      </p>
+
+      <section
+        v-if="view === 'hidden'"
+        aria-label="Hidden"
+        data-testid="work-tree-hidden"
+      >
+        <p class="mb-2 text-sm text-foreground-muted">
+          Hidden with "Not for me". A hidden PR or item shows again by itself when it changes, for example a new review request.
+        </p>
+        <p
+          v-if="!graph.hidden.length"
+          class="text-sm"
+        >
+          Nothing is hidden.
+        </p>
+        <ul class="grid gap-2">
+          <li
+            v-for="h in graph.hidden"
+            :key="h.id"
+            class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+          >
+            <span class="text-xs uppercase text-foreground-muted">{{ h.kind }}</span>
+            <a
+              v-if="h.url"
+              :href="h.url"
+              target="_blank"
+              rel="noopener"
+              class="underline"
+            >{{ h.title }}</a>
+            <NuxtLink
+              v-else-if="h.route"
+              :to="h.route"
+              class="underline"
+            >{{ h.title }}</NuxtLink>
+            <span v-else>{{ h.title }}</span>
+            <span class="text-xs text-foreground-muted">hidden <RelativeTime :at="h.hiddenAt" /></span>
+            <PDSButton
+              size="sm"
+              appearance="outlined"
+              class="ms-auto"
+              :data-testid="`show-again-${h.id}`"
+              @click="showAgain(h.id)"
+            >
+              Show again
+            </PDSButton>
+          </li>
+        </ul>
+      </section>
+
       <ul
+        v-if="view !== 'hidden'"
         class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-foreground-muted"
         aria-label="Legend"
       >
@@ -354,7 +506,7 @@ const LEGEND = [
         </li>
       </ul>
 
-      <ClientOnly>
+      <ClientOnly v-if="view !== 'hidden'">
         <div
           class="work-flow min-h-[28rem] flex-1 overflow-hidden rounded-lg border border-border bg-background"
           data-testid="work-tree"

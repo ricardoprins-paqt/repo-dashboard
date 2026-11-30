@@ -191,6 +191,8 @@ test('the inbox groups the open items in foldable tables and opens an item to an
   })
   await page.route('**/api/inbox-groups', route => route.fulfill({ json: { groups: [{ id: 'g1', title: 'First group', clear: 'Answer both.', byTask: [1], byItem: [] }] } }))
   await page.goto('/inbox')
+  // The server renders the first answer (from the real service); the page asks again when it is shown.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   const group = page.getByTestId('inbox-group-g1')
   await expect(group).toContainText('First group (2)')
   await expect(group).toContainText('To clear: Answer both.')
@@ -217,8 +219,12 @@ test('a link to /inbox#I-n opens that item', async ({ page }) => {
     },
   }))
   await page.route('**/api/inbox-groups', route => route.fulfill({ json: { groups: [] } }))
-  await page.goto('/inbox#I-7')
+  await page.goto('/inbox')
+  // The server renders the first answer (from the real service); the page asks again when it is shown, then follows the link.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByTestId('inbox-group-other')).toContainText('I-7')
+  await page.evaluate(() => window.location.assign('#I-7'))
   await expect(page.getByTestId('inbox-detail').getByText('The seventh')).toBeVisible()
-  await page.goto('/inbox#I-99')
+  await page.evaluate(() => window.location.assign('#I-99'))
   await expect(page.getByTestId('anchor-notice')).toContainText('I-99 does not wait for you')
 })

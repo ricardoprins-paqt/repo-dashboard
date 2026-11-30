@@ -75,8 +75,9 @@ const waitingLine = computed(() => {
 })
 
 // The open items that wait for Ricardo, per group (the grouping is data, kept next to the work tree's). Status notes (fyi) are gone.
-const { data: groupData } = await useFetch<{ groups: InboxGroup[] }>('/api/inbox-groups')
-const sections = computed(() => groupInbox(allNeedsYou.value, groupData.value?.groups ?? []))
+const { data: groupData } = useFetch<{ groups: InboxGroup[] }>('/api/inbox-groups', { server: false, lazy: true })
+// Nothing is shown before the groups are known, so the items do not flash under "Other" first.
+const sections = computed(() => (groupData.value ? groupInbox(allNeedsYou.value, groupData.value.groups) : []))
 const needsCount = computed(() => sections.value.reduce((n, s) => n + s.entries.length, 0))
 const cards = computed(() => data.value?.cards ?? [])
 const cardTitle = (id: number | null | undefined) => (id == null ? null : cards.value.find(c => c.id === id)?.title ?? null)
@@ -151,7 +152,7 @@ async function goToItem(hash: string) {
     return
   }
   const id = itemFromHash(hash)
-  if (id === null || !data.value) return
+  if (id === null || !data.value || !groupData.value) return
   const section = sections.value.find(sec => sec.entries.some(e => e.item.id === id))
   if (!section) {
     anchorNotice.value = `I-${id} does not wait for you (any more): it was answered, closed or snoozed.`
@@ -174,6 +175,10 @@ onBeforeUnmount(() => {
   clearTimeout(flashTimer)
 })
 watch(() => route.hash, hash => void goToItem(hash))
+// A link that was followed before the groups were there is followed now.
+watch(() => groupData.value !== undefined && groupData.value !== null, (known) => {
+  if (known) void goToItem(route.hash)
+})
 
 const STATUS: Record<TaskStatus, { label: string, color?: 'success' | 'warning' | 'info' | 'danger' }> = {
   working: { label: 'Working', color: 'info' },

@@ -28,7 +28,8 @@ export function groupInbox(entries: InboxEntry[], groups: InboxGroup[]): InboxSe
   for (const entry of entries) {
     if (entry.item.kind === 'fyi') continue
     const id = byItem.get(entry.item.id) ?? byTask.get(entry.task.id)
-    ;(id ? sections.get(id) : undefined)?.entries.push(entry) ?? other.entries.push(entry)
+    const section = id ? sections.get(id) : undefined
+    ;(section ?? other).entries.push(entry)
   }
   return [...sections.values(), other]
     .filter(s => s.entries.length > 0)

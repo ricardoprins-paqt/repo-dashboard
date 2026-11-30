@@ -23,8 +23,10 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     const prs = new Map<string, WorkPrInfo>()
     try {
       const viewer = await fetchViewer()
-      for (const [k, v] of await fetchPrs(keys, viewer)) prs.set(k, v)
+      const { prs: found, failedRepos } = await fetchPrs(keys, viewer)
+      for (const [k, v] of found) prs.set(k, v)
       for (const parent of await fetchStackParents(prs.values(), viewer)) prs.set(parent.key, parent)
+      if (failedRepos.length) githubError = `No answer for ${failedRepos.join(', ')}.`
     }
     catch (e) {
       githubError = (e as Error).message
@@ -32,6 +34,6 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     return { available: true, ...buildWorkTree({ tasks, cards: cards.cards ?? [], prs, scope }), scope, ...(githubError ? { githubError } : {}), generatedAt }
   }
   catch (e) {
-    return { available: false, error: `The status service does not answer (${(e as Error).message})`, nodes: [], edges: [], scope, generatedAt }
+    return { available: false, error: `The status service does not answer (${(e as Error).message})`, nodes: [], edges: [], scope, hiddenWaiting: 0, generatedAt }
   }
 })

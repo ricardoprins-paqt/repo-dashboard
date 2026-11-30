@@ -128,7 +128,22 @@ const snoozed = computed(() => tasks.value.flatMap(t => t.items).filter(i => i.s
 const route = useRoute()
 const anchorNotice = ref<string | null>(null)
 let flashTimer: ReturnType<typeof setTimeout> | undefined
+function flashCard(card: HTMLElement) {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  card.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
+  card.classList.add('inbox-anchor-flash')
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => card.classList.remove('inbox-anchor-flash'), 2400)
+}
 async function goToItem(hash: string) {
+  // /inbox#task-231 (from the work tree): the task's card in the task list.
+  const taskId = /^#task-(\d+)$/.exec(hash)?.[1]
+  if (taskId && data.value) {
+    await nextTick()
+    const taskCard = document.getElementById(`task-${taskId}`)
+    if (taskCard) flashCard(taskCard)
+    return
+  }
   const id = itemFromHash(hash)
   if (id === null || !data.value) return
   let found = locateItem(tasks.value, id, shownKinds.value)
@@ -142,11 +157,7 @@ async function goToItem(hash: string) {
   await nextTick()
   const card = document.getElementById(`I-${id}`)
   if (!card) return
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  card.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
-  card.classList.add('inbox-anchor-flash')
-  clearTimeout(flashTimer)
-  flashTimer = setTimeout(() => card.classList.remove('inbox-anchor-flash'), 2400)
+  flashCard(card)
 }
 function onHashChange() {
   void goToItem(window.location.hash)

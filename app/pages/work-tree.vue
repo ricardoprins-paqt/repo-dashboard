@@ -24,7 +24,7 @@ const POLL_MS = 45_000
 const scope = ref<WorkScope>('active')
 const { data, refresh, status } = await useFetch<WorkTreeResponse>('/api/work-tree', { query: { scope }, lazy: true, server: false })
 
-const graph = computed(() => data.value ?? { available: true, nodes: [], edges: [], scope: scope.value, generatedAt: '' } as WorkTreeResponse)
+const graph = computed(() => data.value ?? { available: true, nodes: [], edges: [], scope: scope.value, hiddenWaiting: 0, generatedAt: '' } as WorkTreeResponse)
 const waiting = computed(() => graph.value.nodes.filter(n => n.waitsForYou).length)
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -35,11 +35,18 @@ onMounted(() => {
 })
 onBeforeUnmount(() => clearInterval(timer))
 
-const EDGE_STYLE: Record<WorkEdge['kind'], { stroke: string, width: number, dash?: string, animated?: boolean }> = {
+// Kinds differ by colour, width and line pattern, so they stay apart without colour. Nothing moves.
+const EDGE_STYLE: Record<WorkEdge['kind'], { stroke: string, width: number, dash?: string }> = {
   structure: { stroke: 'var(--pds-color-border-hover)', width: 1.5 },
-  waits: { stroke: 'var(--pds-color-brand)', width: 2.5, animated: true },
-  stacked: { stroke: 'var(--pds-color-info)', width: 2, dash: '6 4' },
-  conflict: { stroke: 'var(--pds-color-danger)', width: 2, dash: '2 4' },
+  waits: { stroke: 'var(--pds-color-brand)', width: 3 },
+  stacked: { stroke: 'var(--pds-color-info)', width: 2, dash: '10 5' },
+  conflict: { stroke: 'var(--pds-color-danger)', width: 2, dash: '2 5' },
+}
+const EDGE_TEXT: Record<WorkEdge['kind'], string> = {
+  structure: 'belongs to',
+  waits: 'waits for',
+  stacked: 'is stacked on',
+  conflict: 'conflicts with',
 }
 
 const nodes = ref<Node<WorkNode>[]>([])
@@ -50,6 +57,7 @@ const { fitView, onNodesInitialized } = useVueFlow()
 let fitted = false
 watch(graph, (g) => {
   const positions = layoutWorkTree(g.nodes, g.edges)
+  const title = new Map(g.nodes.map(n => [n.id, n.title]))
   nodes.value = g.nodes.map(n => ({
     id: n.id,
     type: 'work',
@@ -59,13 +67,16 @@ watch(graph, (g) => {
     draggable: false,
     connectable: false,
     selectable: false,
+    focusable: false,
   }))
   edges.value = g.edges.map(e => ({
     id: e.id,
     source: e.source,
     target: e.target,
     type: 'smoothstep',
-    animated: EDGE_STYLE[e.kind].animated ?? false,
+    // The target waits for / belongs to / is stacked on the source.
+    ariaLabel: `${title.get(e.target) ?? ''} ${EDGE_TEXT[e.kind]} ${title.get(e.source) ?? ''}`,
+    focusable: false,
     markerEnd: { type: MarkerType.ArrowClosed, color: EDGE_STYLE[e.kind].stroke },
     style: { stroke: EDGE_STYLE[e.kind].stroke, strokeWidth: EDGE_STYLE[e.kind].width, strokeDasharray: EDGE_STYLE[e.kind].dash },
     data: { kind: e.kind },
@@ -149,7 +160,9 @@ const LEGEND = [
             Loading…
           </template>
           <template v-else>
-            {{ graph.nodes.length }} nodes · <strong class="text-foreground">{{ waiting }} wait for you</strong> · updated <RelativeTime :at="graph.generatedAt" />
+            {{ graph.nodes.length }} nodes · <strong class="text-foreground">{{ waiting }} wait for you</strong><template v-if="graph.hiddenWaiting">
+              (+{{ graph.hiddenWaiting }} parked tasks that wait for you: "All open work")
+            </template> · updated <RelativeTime :at="graph.generatedAt" />
           </template>
         </p>
         <PDSButton
@@ -224,7 +237,6 @@ const LEGEND = [
             :nodes-draggable="false"
             :nodes-connectable="false"
             :elements-selectable="false"
-            only-render-visible-elements
             aria-label="Work tree"
           >
             <template #node-work="nodeProps">
@@ -279,5 +291,4 @@ const LEGEND = [
 }
 .work-flow .vue-flow__controls-button:hover { background: var(--pds-color-neutral-muted); }
 .work-flow .vue-flow__node { cursor: default; }
-.work-flow .vue-flow__edge.animated path { stroke-dasharray: 6 4; }
 </style>

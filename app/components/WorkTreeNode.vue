@@ -21,7 +21,6 @@ const node = computed(() => props.data)
 const kind = computed(() => KIND[node.value.kind])
 const href = computed(() => node.value.url ?? node.value.route)
 const external = computed(() => node.value.url !== null)
-const label = computed(() => `${kind.value.label}: ${node.value.title}${node.value.waitsForYou ? ' (waits for you)' : ''}`)
 </script>
 
 <template>
@@ -46,7 +45,6 @@ const label = computed(() => `${kind.value.label}: ${node.value.title}${node.val
       :target="external ? '_blank' : undefined"
       :rel="external ? 'noopener' : undefined"
       class="work-node__link"
-      :aria-label="label"
     >
       <span class="work-node__top">
         <PDSBadge

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox'
 import type { WorkPrInfo } from '../../shared/types/work-tree'
-import { buildWorkTree, prKey, taskPrKeys } from '../../server/lib/work-tree'
+import { buildWorkTree, cardOf, prKey, taskPrKeys } from '../../server/lib/work-tree'
+import { parseGraphql, toInfo } from '../../server/lib/work-tree-prs'
 
 let n = 0
 function item(partial: Partial<InboxItem> & Pick<InboxItem, 'kind'>): InboxItem {
@@ -131,11 +132,20 @@ describe('the work tree', () => {
     expect(nodes.find(x => x.id === 'pr:acme/app#9')).toMatchObject({ waitsForYou: true, muted: true })
   })
 
+  it('keeps three open items apart and groups four or more, with mixed kinds hanging the task under the group when one is a decision', () => {
+    const three = Array.from({ length: 3 }, () => item({ kind: 'decision' }))
+    expect(buildWorkTree({ tasks: [task(1, { items: three })], cards: [], prs: new Map() }).nodes.filter(x => x.kind === 'decision')).toHaveLength(3)
+    const mixed = [item({ kind: 'review' }), item({ kind: 'review' }), item({ kind: 'review' }), item({ kind: 'decision' })]
+    const { nodes, edges } = buildWorkTree({ tasks: [task(2, { items: mixed })], cards: [], prs: new Map() })
+    expect(nodes.find(x => x.id === 'items:2')?.kind).toBe('decision')
+    expect(hasEdge(edges, 'items:2', 'task:2')).toBe(true)
+  })
+
   it('groups many open items of a task into one node', () => {
-    const many = Array.from({ length: 5 }, () => item({ kind: 'decision' }))
+    const many = Array.from({ length: 4 }, () => item({ kind: 'decision' }))
     const { nodes } = buildWorkTree({ tasks: [task(1, { items: many })], cards: [], prs: new Map() })
     expect(nodes.filter(x => x.kind === 'decision')).toHaveLength(1)
-    expect(nodes.find(x => x.id === 'items:1')).toMatchObject({ count: 5, title: '5 items wait for you', waitsForYou: true })
+    expect(nodes.find(x => x.id === 'items:1')).toMatchObject({ count: 4, title: '4 items wait for you', waitsForYou: true })
   })
 
   it('shows parked tasks only in the "all" scope, unless they are on a focused card', () => {
@@ -149,6 +159,12 @@ describe('the work tree', () => {
     expect(taskIds('all')).toEqual(['task:1', 'task:2', 'task:3', 'task:5'])
   })
 
+  it('counts the parked tasks the active scope leaves out that still wait for Ricardo', () => {
+    const tasks = [task(1, { status: 'parked', items: [item({ kind: 'question' })] }), task(2, { status: 'parked' }), task(3)]
+    expect(buildWorkTree({ tasks, cards: [], prs: new Map() }).hiddenWaiting).toBe(1)
+    expect(buildWorkTree({ tasks, cards: [], prs: new Map(), scope: 'all' }).hiddenWaiting).toBe(0)
+  })
+
   it('has no edge to a node that is not there and no duplicate edges', () => {
     const shared = item({ kind: 'review', anchors: [{ type: 'pr', url: url(1) }, { type: 'pr', url: url(404) }] })
     const { nodes, edges } = buildWorkTree({
@@ -159,5 +175,42 @@ describe('the work tree', () => {
     const known = new Set(ids(nodes))
     expect(edges.every(e => known.has(e.source) && known.has(e.target))).toBe(true)
     expect(new Set(edges.map(e => e.id)).size).toBe(edges.length)
+  })
+})
+
+describe('the card of a task', () => {
+  it('is the card most of its items belong to, the first one on a tie, and none without items on a card', () => {
+    expect(cardOf(task(1, { items: [item({ kind: 'fyi', card_id: 2 }), item({ kind: 'fyi', card_id: 3 }), item({ kind: 'fyi', card_id: 3 })] }))).toBe(3)
+    expect(cardOf(task(1, { items: [item({ kind: 'fyi', card_id: 2 }), item({ kind: 'fyi', card_id: 3 })] }))).toBe(2)
+    expect(cardOf(task(1, { items: [item({ kind: 'fyi' })] }))).toBeNull()
+  })
+})
+
+describe('what GitHub says about a PR', () => {
+  const raw = {
+    number: 5, title: 'T', url: url(5), state: 'OPEN' as const, isDraft: false, baseRefName: 'develop', headRefName: 'feature/x', createdAt: '2026-11-01T00:00:00Z', reviewDecision: null,
+    author: { login: 'jenny' },
+    reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'Team', login: 'ricardo' } }, { requestedReviewer: { __typename: 'User', login: 'Ricardo' } }] },
+  }
+
+  it('knows Ricardo is asked for a review only when he is the requested user, whatever the case', () => {
+    expect(toInfo('acme/app', raw, 'ricardo').reviewRequested).toBe(true)
+    expect(toInfo('acme/app', { ...raw, reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'Team', login: 'ricardo' } }] } }, 'ricardo').reviewRequested).toBe(false)
+    expect(toInfo('acme/app', raw, null).reviewRequested).toBe(false)
+    expect(toInfo('acme/app', raw, 'ricardo')).toMatchObject({ key: 'acme/app#5', base: 'develop', head: 'feature/x', author: 'jenny' })
+  })
+
+  it('keeps the data of a partial answer (gh exits 1 when one alias fails) and gives none for an answer without data', () => {
+    const partial = JSON.stringify({ data: { repository: { p1: { number: 1 }, p2: null } }, errors: [{ message: 'Could not resolve' }] })
+    expect(parseGraphql<{ repository: Record<string, unknown> }>(partial)?.repository).toEqual({ p1: { number: 1 }, p2: null })
+    expect(parseGraphql(JSON.stringify({ errors: [{ message: 'nope' }] }))).toBeNull()
+    expect(parseGraphql('not json')).toBeNull()
+    expect(parseGraphql('')).toBeNull()
+  })
+})
+
+describe('PR keys of odd URLs', () => {
+  it('does not read a number from a URL with a hash in the repo name', () => {
+    expect(prKey('https://github.com/a/b#x/pull/1')).toBeNull()
   })
 })

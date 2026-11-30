@@ -8,6 +8,7 @@ const node = (partial: Partial<WorkNode> & Pick<WorkNode, 'id' | 'kind' | 'title
 export const workTreeFixture: WorkTreeResponse = {
   available: true,
   scope: 'active',
+  hiddenWaiting: 0,
   generatedAt: '2026-11-30T09:00:00Z',
   nodes: [
     node({ id: 'card:1', kind: 'card', title: 'Ship the widgets' }),

@@ -65,6 +65,8 @@ export interface WorkTreeResponse {
   nodes: WorkNode[]
   edges: WorkEdge[]
   scope: WorkScope
+  /** Parked tasks left out of the "active" scope that still wait for Ricardo (an open decision, question or review). */
+  hiddenWaiting: number
   /** GitHub could not be asked: PRs show without titles and stacking. */
   githubError?: string
   generatedAt: string

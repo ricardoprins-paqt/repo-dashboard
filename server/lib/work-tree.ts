@@ -2,10 +2,10 @@ import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
 import type { Card } from '../../shared/types/focus.ts'
 import type { WorkEdge, WorkEdgeKind, WorkNode, WorkNodeKind, WorkPrInfo, WorkScope } from '../../shared/types/work-tree.ts'
 
-/** More open items than this in one task are grouped into one node. */
+/** A task with this many open items or more shows them as one node. */
 export const GROUP_ITEMS_FROM = 4
 
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/
 
 /** "org/repo#123" for a PR URL, or null. */
 export function prKey(url: string | null | undefined): string | null {
@@ -34,7 +34,7 @@ export function waitingItems(task: InboxTask): InboxItem[] {
 const isOpenTask = (t: InboxTask) => t.status !== 'done' && t.status !== 'dropped'
 
 /** The card most of the task's items belong to, or null. */
-function cardOf(task: InboxTask): number | null {
+export function cardOf(task: InboxTask): number | null {
   const counts = new Map<number, number>()
   for (const item of task.items ?? []) if (item.card_id) counts.set(item.card_id, (counts.get(item.card_id) ?? 0) + 1)
   let best: number | null = null
@@ -69,7 +69,7 @@ const asksQuestion = (item: InboxItem) => item.kind === 'decision' || item.kind 
  * parent: a stacked PR under the PR it is stacked on, a task under the decision or question it waits for, the PRs of a review
  * under the review, and the two PRs of a conflict under it. Merged and closed PRs, done tasks and answered items are gone.
  */
-export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges: WorkEdge[] } {
+export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges: WorkEdge[], hiddenWaiting: number } {
   const scope = input.scope ?? 'active'
   const nodes = new Map<string, WorkNode>()
   const edges = new Map<string, WorkEdge>()
@@ -96,6 +96,8 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
     const card = cardOf(t)
     return t.status === 'working' || t.status === 'waiting' || t.status === 'ready' || (card !== null && focusedCards.has(card))
   })
+  // Tasks the scope leaves out that still wait for Ricardo, so the page can say so.
+  const hiddenWaiting = scope === 'all' ? 0 : input.tasks.filter(t => isOpenTask(t) && !tasks.includes(t) && waitingItems(t).length > 0).length
 
   // PRs that are still open (a PR GitHub does not know is kept as open).
   const prOpen = (key: string) => (input.prs.get(key)?.state ?? 'OPEN') === 'OPEN'
@@ -246,5 +248,5 @@ export function buildWorkTree(input: WorkTreeInput): { nodes: WorkNode[], edges:
   const ordered = [...roots, ...rest]
   // Drop edges to nodes that are not there.
   const ids = new Set(ordered.map(n => n.id))
-  return { nodes: ordered, edges: [...edges.values()].filter(e => ids.has(e.source) && ids.has(e.target)) }
+  return { nodes: ordered, edges: [...edges.values()].filter(e => ids.has(e.source) && ids.has(e.target)), hiddenWaiting }
 }

@@ -39,7 +39,7 @@ test('opens a PR on GitHub and an item on the inbox', async ({ page }) => {
   await expect(page.getByTestId('work-node-item:10').getByRole('link')).toHaveAttribute('href', '/inbox#I-10')
 })
 
-test('keeps the zoom and position when the data refreshes', async ({ page }) => {
+test('keeps the zoom and position when the data changes', async ({ page }) => {
   await page.goto('/work-tree')
   await expect(page.locator('.vue-flow__node').first()).toBeVisible()
   const pane = page.locator('.vue-flow__transformationpane')
@@ -47,13 +47,22 @@ test('keeps the zoom and position when the data refreshes', async ({ page }) => 
   await page.locator('.vue-flow__controls-zoomin').click()
   await page.waitForTimeout(400)
   const before = await pane.getAttribute('style')
+  // The next answer has one more item that waits for Ricardo.
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      nodes: [...workTreeFixture.nodes, { ...workTreeFixture.nodes[1]!, id: 'item:12', title: 'A new question' }],
+      edges: [...workTreeFixture.edges, { id: 'card:1->item:12', source: 'card:1', target: 'item:12', kind: 'structure' }],
+    },
+  }))
   await page.getByRole('button', { name: 'Refresh' }).click()
-  await page.waitForTimeout(800)
+  await expect(page.getByTestId('work-tree-summary')).toContainText('7 nodes')
+  await page.waitForTimeout(500)
   expect(await pane.getAttribute('style')).toBe(before)
 })
 
 test('shows an error when the status service does not answer', async ({ page }) => {
-  await page.route('**/api/work-tree**', route => route.fulfill({ json: { available: false, error: 'The status service does not answer (x)', nodes: [], edges: [], scope: 'active', generatedAt: '2026-11-30T09:00:00Z' } }))
+  await page.route('**/api/work-tree**', route => route.fulfill({ json: { available: false, error: 'The status service does not answer (x)', nodes: [], edges: [], scope: 'active', hiddenWaiting: 0, generatedAt: '2026-11-30T09:00:00Z' } }))
   await page.goto('/work-tree')
   await expect(page.getByText('The status service does not answer').first()).toBeVisible()
 })

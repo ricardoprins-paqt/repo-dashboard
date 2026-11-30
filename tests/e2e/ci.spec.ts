@@ -38,7 +38,7 @@ test('filters on red and searches', async ({ page }) => {
   await page.getByRole('button', { name: 'Red', exact: true }).click()
   await expect(page.locator('main li h3')).toHaveCount(1)
   await page.getByRole('button', { name: 'Red', exact: true }).click()
-  await page.getByRole('searchbox', { name: 'Search repo or workflow' }).fill('gadg')
+  await page.getByRole('searchbox', { name: 'Search workflows' }).fill('gadg')
   await expect(page.locator('main li h3')).toHaveCount(1)
   await expect(page.locator('main li h3')).toContainText('gadgets')
 })

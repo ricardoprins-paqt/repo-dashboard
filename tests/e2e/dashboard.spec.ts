@@ -40,7 +40,7 @@ test('filters and searches the repository list', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Open details for widgets' })).toBeVisible()
 
   await page.getByRole('group', { name: 'Filter repositories' }).getByRole('button', { name: /^All/ }).click()
-  await page.getByRole('searchbox', { name: 'Search repo, branch or PR title' }).fill('gadg')
+  await page.getByRole('searchbox', { name: 'Search repositories' }).fill('gadg')
   await expect(page.getByRole('button', { name: 'Open details for widgets' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open details for gadgets' })).toBeVisible()
 })
@@ -76,7 +76,7 @@ test('shows an alert callout when the overview cannot be loaded, and lets you di
   await page.route('**/api/repos**', route => route.fulfill({ status: 500, json: { statusMessage: 'git is not installed' } }))
   await page.goto('/')
 
-  const callout = page.locator('pds-exp-callout')
+  const callout = page.locator('pds-callout')
   await expect(callout).toBeVisible()
   await expect(callout).toContainText('Could not load the overview')
   await expect(callout).toContainText('git is not installed')
@@ -113,23 +113,41 @@ test('switches between light and dark mode from the header menu and remembers th
   const openMenu = () => page.getByRole('button', { name: 'Actions and settings' }).click()
 
   await page.goto('/')
-  await expect(html).toHaveAttribute('data-theme', 'light')
+  await expect(html).toHaveClass(/\blight\b/)
 
   await openMenu()
   await expect(darkMode).toHaveAttribute('aria-checked', 'false')
   await darkMode.click()
-  await expect(html).toHaveAttribute('data-theme', 'dark')
+  await expect(html).toHaveClass(/\bdark\b/)
 
   // The head script applies the stored choice before the first paint, and hydration still agrees.
   await page.reload()
-  await expect(html).toHaveAttribute('data-theme', 'dark')
+  await expect(html).toHaveClass(/\bdark\b/)
   await openMenu()
   await expect(darkMode).toHaveAttribute('aria-checked', 'true')
   await darkMode.click()
-  await expect(html).toHaveAttribute('data-theme', 'light')
+  await expect(html).toHaveClass(/\blight\b/)
   await page.reload()
-  await expect(html).toHaveAttribute('data-theme', 'light')
+  await expect(html).toHaveClass(/\blight\b/)
   expect(errors).toEqual([])
+})
+
+test('picks a theme from the header and remembers it', async ({ page }) => {
+  const brand = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pds-color-brand').trim())
+  const themePicker = page.getByLabel('Theme')
+
+  await page.goto('/')
+  await expect(themePicker).toBeVisible()
+  const before = await brand()
+
+  await themePicker.click()
+  await expect(page.getByRole('option')).toHaveCount(12)
+  await page.getByRole('option', { name: 'Ocean', exact: true }).click()
+  await expect.poll(brand).not.toBe(before)
+  const ocean = await brand()
+
+  await page.reload()
+  await expect.poll(brand).toBe(ocean)
 })
 
 test('keeps the header in view while scrolling', async ({ page }) => {
@@ -143,7 +161,7 @@ test.describe('with an OS that prefers dark', () => {
 
   test('starts in dark mode when nothing is stored', async ({ page }) => {
     await page.goto('/')
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.locator('html')).toHaveClass(/\bdark\b/)
   })
 })
 

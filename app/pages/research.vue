@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PDSExpCallout } from '@paqtdesign/experimental/vue'
 import type { ResearchResponse } from '#shared/types/research'
 
 useHead({ title: 'Research · Repo Dashboard' })
@@ -55,7 +54,7 @@ async function acceptFence() {
 <template>
   <div class="min-h-screen">
     <a
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-black focus:p-3 focus:text-white"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-foreground focus:p-3 focus:text-background"
       href="#main-content"
     >Skip to content</a>
     <AppHeader title="Research">
@@ -85,7 +84,7 @@ async function acceptFence() {
         {{ actionError }}
       </p>
 
-      <PDSExpCallout
+      <PDSCallout
         v-if="loop && !loop.fenceOk"
         appearance="subtle"
         color="danger"
@@ -126,7 +125,7 @@ async function acceptFence() {
             </span>
           </span>
         </template>
-      </PDSExpCallout>
+      </PDSCallout>
 
       <section
         aria-labelledby="now-heading"

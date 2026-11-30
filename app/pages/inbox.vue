@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PDSExpCallout } from '@paqtdesign/experimental/vue'
 import type { InboxOverview, InboxTask, ItemKind, TaskStatus } from '#shared/types/inbox'
 
 useHead({ title: 'Inbox · Repo Dashboard' })
@@ -206,7 +205,7 @@ function sessionTitle(s: SessionTile) {
 <template>
   <div class="min-h-screen">
     <a
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-black focus:p-3 focus:text-white"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-foreground focus:p-3 focus:text-background"
       href="#main-content"
     >Skip to content</a>
 
@@ -332,7 +331,7 @@ function sessionTitle(s: SessionTile) {
             {{ allShown ? 'Click a type to see only that one; ⌘/Ctrl-click to add another' : 'Click it again for all types · ⌘/Ctrl-click to add or remove one' }}
           </span>
         </div>
-        <PDSExpCallout
+        <PDSCallout
           v-if="waitingLine"
           appearance="subtle"
           color="info"
@@ -353,7 +352,7 @@ function sessionTitle(s: SessionTile) {
               </template>
             </span>
           </template>
-        </PDSExpCallout>
+        </PDSCallout>
         <p
           v-if="anchorNotice"
           role="status"

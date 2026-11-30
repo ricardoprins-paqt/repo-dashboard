@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PDSExpCollapsible } from '@paqtdesign/experimental/vue'
 import type { AchievementsResponse, SummariesResponse } from '#shared/types/focus'
 
 useHead({ title: 'Daily summary · Repo Dashboard' })
@@ -54,7 +53,7 @@ onBeforeUnmount(() => clearInterval(timer))
 <template>
   <div class="min-h-screen">
     <a
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-black focus:p-3 focus:text-white"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-foreground focus:p-3 focus:text-background"
       href="#main-content"
     >Skip to content</a>
     <AppHeader
@@ -120,7 +119,7 @@ onBeforeUnmount(() => clearInterval(timer))
             class="markdown markdown-nested text-sm"
             v-html="d.highlightsHtml"
           />
-          <PDSExpCollapsible
+          <PDSCollapsible
             v-if="d.itemHtml.length"
             :label="`Everything done that day (${d.itemHtml.length})`"
           >
@@ -131,7 +130,7 @@ onBeforeUnmount(() => clearInterval(timer))
                 v-html="html"
               />
             </ul>
-          </PDSExpCollapsible>
+          </PDSCollapsible>
           <!-- eslint-enable vue/no-v-html -->
           <p class="text-xs text-foreground-muted">
             Covers until {{ timeOf(d.achievement.covered_until) }}

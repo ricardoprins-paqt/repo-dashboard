@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PDSExpCallout } from '@paqtdesign/experimental/vue'
 import type { Card, CardLink, CardsResponse, FocusPrsResponse, FocusReposResponse } from '#shared/types/focus'
 import type { InboxOverview } from '#shared/types/inbox'
 
@@ -116,7 +115,7 @@ const unavailable = computed(() => [cardsData.value, reposData.value].find(d => 
 <template>
   <div class="min-h-screen">
     <a
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-black focus:p-3 focus:text-white"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-10 focus:bg-foreground focus:p-3 focus:text-background"
       href="#main-content"
     >Skip to content</a>
 
@@ -265,7 +264,7 @@ const unavailable = computed(() => [cardsData.value, reposData.value].find(d => 
             {{ prsStatus === 'pending' ? 'Loading…' : 'Refresh' }}
           </PDSButton>
         </div>
-        <PDSExpCallout
+        <PDSCallout
           appearance="subtle"
           color="info"
           icon="lucide:shield-check"

@@ -3,7 +3,6 @@ import type { InboxItem, InboxTask } from '../../shared/types/inbox'
 import type { ApiBoard, ApiPr, ApiTopic, BoardDefinition } from '../../server/lib/work-graph'
 import { buildBoardsFromGraph, selectPrs, toPrInfo } from '../../server/lib/work-graph'
 import { mergeState } from '../../server/lib/work-boards'
-import { toReviewState } from '../../server/lib/work-tree-prs'
 
 const NOW = Date.parse('2026-11-30T12:00:00Z')
 const day = (n: number) => new Date(NOW - n * 86_400_000).toISOString()
@@ -160,13 +159,11 @@ describe('where a PR stands before it can be merged', () => {
     expect(merge({ state: 'MERGED' })).toBeNull()
   })
 
-  it('reads approvals, unresolved comments, checks and merge state from GitHub\'s answer', () => {
-    expect(toReviewState({
-      latestReviews: { nodes: [{ state: 'APPROVED' }, { state: 'COMMENTED' }, { state: 'APPROVED' }] },
-      reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] },
-      mergeStateStatus: 'CLEAN',
-      commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
-    })).toEqual({ approvals: 2, openComments: 2, checks: 'success', mergeState: 'CLEAN' })
-    expect(toReviewState({ latestReviews: null, reviewThreads: null, mergeStateStatus: null, commits: { nodes: [] } })).toEqual({ approvals: 0, openComments: 0, checks: null, mergeState: null })
+  it('reads approvals, unresolved comments, checks and merge state from the synced PR, for open PRs only', () => {
+    const synced = apiPr('o/a', 1, { approvals: 2, open_comments: 3, checks: 'FAILURE', merge_state: 'DIRTY' })
+    expect(toPrInfo(synced, me).reviewState).toEqual({ approvals: 2, openComments: 3, checks: 'failure', mergeState: 'DIRTY' })
+    expect(toPrInfo(apiPr('o/a', 2, { approvals: 0, checks: 'NONE', merge_state: 'CLEAN' }), me).reviewState).toMatchObject({ checks: null })
+    expect(toPrInfo(apiPr('o/a', 3, { state: 'MERGED', approvals: 1 }), me).reviewState).toBeUndefined()
+    expect(toPrInfo(apiPr('o/a', 4), me).reviewState).toBeUndefined()
   })
 })

@@ -1,5 +1,5 @@
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
-import type { WorkBoard, WorkEdge, WorkGroupDef, WorkNode, WorkPrInfo, WorkPrState } from '../../shared/types/work-tree.ts'
+import type { WorkBoard, WorkEdge, WorkGroupDef, WorkNode, WorkPrInfo } from '../../shared/types/work-tree.ts'
 import type { BoardDef, Relation } from './work-boards.ts'
 import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, repoHitKey } from './work-boards.ts'
 import { UNTIED_BOARD } from './work-groups.ts'
@@ -57,6 +57,10 @@ export interface ApiPr {
   merged_at: string | null
   closed_at: string | null
   merged_by?: string | null
+  approvals?: number | null
+  open_comments?: number | null
+  checks?: string | null
+  merge_state?: string | null
 }
 
 export interface ApiRelation { id: number, from: string, to: string, kind: string, source: string }
@@ -137,6 +141,17 @@ export function toPrInfo(p: ApiPr, me: string | null): WorkPrInfo {
     mergedBy: p.merged_by ?? null,
     labels: p.labels,
     body: '',
+    // The sync keeps approvals, unresolved comments, the checks and the merge state of open PRs (every five minutes).
+    ...(state === 'OPEN' && typeof p.approvals === 'number'
+      ? {
+          reviewState: {
+            approvals: p.approvals,
+            openComments: p.open_comments ?? 0,
+            checks: p.checks === 'SUCCESS' ? 'success' as const : p.checks === 'FAILURE' ? 'failure' as const : p.checks === 'PENDING' ? 'pending' as const : null,
+            mergeState: p.merge_state ?? null,
+          },
+        }
+      : {}),
   }
 }
 
@@ -176,8 +191,6 @@ export interface BuildInput {
   graph: WorkGraphData
   tasks: InboxTask[]
   hidden: ReadonlyMap<string, string>
-  /** What GitHub says about the review of open PRs (approvals, comments, checks, merge state), when it was asked. */
-  reviewStates?: ReadonlyMap<string, WorkPrState>
   now?: number
 }
 
@@ -194,13 +207,9 @@ export interface BuiltBoard {
  * thing (a focus card). Finished PRs and items stay, greyed, for `showDoneDays`. A board that is still being built or failed has no
  * nodes and says so.
  */
-export function buildBoardsFromGraph({ graph, tasks, hidden, reviewStates, now = Date.now() }: BuildInput): { boards: BuiltBoard[], tied: Set<string>, untied: BuiltBoard } {
+export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }: BuildInput): { boards: BuiltBoard[], tied: Set<string>, untied: BuiltBoard } {
   const me = graph.me
-  const prs = new Map(graph.prs.map((p) => {
-    const info = toPrInfo(p, me)
-    const reviewState = reviewStates?.get(p.key)
-    return [p.key, reviewState ? { ...info, reviewState } : info] as const
-  }))
+  const prs = new Map(graph.prs.map(p => [p.key, toPrInfo(p, me)]))
   const topics = graph.topics.map(toGroup)
   const relations: Relation[] = graph.relations.filter(r => r.kind === 'relies-on' || r.kind === 'builds-on').map(r => ({ from: r.from, to: r.to }))
   const conflicts = tasks.flatMap(t => (t.items ?? []).filter(i => i.kind === 'conflict' && i.status === 'open').map((i) => {

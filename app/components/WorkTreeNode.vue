@@ -149,6 +149,20 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         {{ node.unfolded ? 'Show fewer branches' : `Show ${node.folded} more branches` }}
       </button>
       <span
+        v-if="node.merge && !node.done"
+        class="work-node__merge"
+        :class="{ 'work-node__merge--ready': node.merge.ready }"
+        data-testid="work-node-merge"
+      >
+        <span
+          :title="`${node.merge.approvals} approvals`"
+          :class="{ 'work-node__ok': node.merge.approvals > 0 }"
+        >✓ {{ node.merge.approvals }}<span class="sr-only"> approvals</span></span>
+        <span v-if="node.merge.openComments">{{ node.merge.openComments }} open {{ node.merge.openComments === 1 ? 'comment' : 'comments' }}</span>
+        <strong v-if="node.merge.ready">Ready to merge</strong>
+        <span v-else>Not ready: {{ node.merge.blocker }}</span>
+      </span>
+      <span
         v-if="node.done"
         class="work-node__meta"
         :title="node.done.note ?? undefined"
@@ -305,6 +319,17 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-node__title--link:hover { text-decoration: underline; }
+
+.work-node__merge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  color: var(--pds-color-foreground-muted);
+  font-size: 0.6875rem;
+}
+
+.work-node__merge--ready { color: var(--pds-color-success-text, var(--pds-color-foreground)); }
+.work-node__ok { color: var(--pds-color-success-text, var(--pds-color-foreground)); font-weight: 600; }
 
 .work-node__counts {
   font-size: 0.75rem;

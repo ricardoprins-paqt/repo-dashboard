@@ -20,7 +20,8 @@ export function estimateSize(n: WorkNode): Size {
   const min = NODE_SIZE[n.kind]
   const titleLines = Math.min(3, Math.max(1, Math.ceil(n.title.length / 34)))
   const linkRows = Math.ceil(n.links.length / 3)
-  const rows = Math.min(3, n.items.length) * 32 + (n.items.length > 3 ? 16 : 0) + Math.min(3, n.sessions.length) * 16
+  const merge = n.merge && !n.done ? 16 : 0
+  const rows = merge + Math.min(3, n.items.length) * 32 + (n.items.length > 3 ? 16 : 0) + Math.min(3, n.sessions.length) * 16
   const extra = (titleLines - 2) * 16 + Math.max(0, linkRows - 1) * 16 + (n.kind !== 'pr' ? 16 : 0) + rows
   return { width: min.width, height: Math.max(min.height, min.height + extra) }
 }

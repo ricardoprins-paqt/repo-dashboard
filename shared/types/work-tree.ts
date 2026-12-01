@@ -55,6 +55,8 @@ export interface WorkNode {
   critical: boolean
   /** A finished node (a merged or closed PR, an answered item) stays greyed in its place: when and what happened. */
   done: { at: string, what: string, note: string | null } | null
+  /** An open PR: how far it is from merged, at a glance. */
+  merge: WorkPrMerge | null
   /** What "Attach to a topic" attaches: an item ("I-123") or a PR ("org/repo#12"); null when the node is already tied. */
   attach: string | null
   /** A PR: a draft (not ready) or ready for review; null for other nodes. Drafts look clearly different. */
@@ -98,6 +100,26 @@ export interface WorkEdge {
   kind: WorkEdgeKind
 }
 
+/** Where an open PR stands before it can be merged. */
+export interface WorkPrMerge {
+  approvals: number
+  /** Review comments that are not resolved. */
+  openComments: number
+  ready: boolean
+  /** Why it is not ready ("draft", "conflicts", "checks failing", "needs approval", ...), null when ready. */
+  blocker: string | null
+}
+
+/** What GitHub says about the review of an open PR. */
+export interface WorkPrState {
+  approvals: number
+  openComments: number
+  /** The combined result of the checks on the last commit. */
+  checks: 'success' | 'failure' | 'pending' | null
+  /** GitHub's mergeStateStatus: CLEAN, DIRTY (conflicts), BEHIND, BLOCKED, UNSTABLE, HAS_HOOKS, DRAFT or UNKNOWN. */
+  mergeState: string | null
+}
+
 /** What GitHub says about a PR. */
 export interface WorkPrInfo {
   /** "org/repo#123". */
@@ -119,6 +141,8 @@ export interface WorkPrInfo {
   doneAt?: string | null
   mergedBy?: string | null
   labels?: string[]
+  /** Approvals, unresolved comments, checks and merge state, when asked for. */
+  reviewState?: WorkPrState
   /** The description of the PR, to find the PRs it relies on. */
   body: string
 }

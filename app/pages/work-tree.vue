@@ -111,6 +111,49 @@ const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b,
   return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, status: b.status, ...(roots.length > 1 ? { children: roots } : {}) }
 }))
 const CHANGES_ID = 'view:changes'
+
+// The width of the sidebar: dragged by its edge, kept between a minimum and a maximum, and remembered in this browser.
+const SIDEBAR_KEY = 'repo-dashboard:work-tree-sidebar'
+const SIDEBAR_MIN = 192
+const SIDEBAR_MAX = 512
+const sidebarWidth = ref(256)
+const clampSidebar = (px: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(px)))
+function setSidebar(px: number) {
+  sidebarWidth.value = clampSidebar(px)
+  try {
+    localStorage.setItem(SIDEBAR_KEY, String(sidebarWidth.value))
+  }
+  catch {
+    // Only for this visit then.
+  }
+}
+onMounted(() => {
+  try {
+    const stored = Number(localStorage.getItem(SIDEBAR_KEY))
+    if (Number.isFinite(stored) && stored > 0) sidebarWidth.value = clampSidebar(stored)
+  }
+  catch {
+    // The default width then.
+  }
+})
+function startResize(event: PointerEvent) {
+  const grip = event.currentTarget as HTMLElement
+  const startX = event.clientX
+  const startWidth = sidebarWidth.value
+  grip.setPointerCapture(event.pointerId)
+  const move = (e: PointerEvent) => {
+    sidebarWidth.value = clampSidebar(startWidth + e.clientX - startX)
+  }
+  const stop = () => {
+    grip.removeEventListener('pointermove', move)
+    grip.removeEventListener('pointerup', stop)
+    grip.removeEventListener('pointercancel', stop)
+    setSidebar(sidebarWidth.value)
+  }
+  grip.addEventListener('pointermove', move)
+  grip.addEventListener('pointerup', stop)
+  grip.addEventListener('pointercancel', stop)
+}
 const treeEntries = computed(() => boardTree.value.flatMap(b => [b, ...(b.children ?? [])]))
 const treeItems = computed(() => [...boardTree.value.map(b => ({ id: b.id, label: b.label, slot: b.slot, ...(b.children ? { children: b.children.map(c => ({ id: c.id, label: c.label, slot: c.slot })) } : {}) })), { id: CHANGES_ID, label: 'What changed', slot: 'changes' }])
 
@@ -172,9 +215,6 @@ function choose(id: string) {
     // The choice then only lasts for this visit.
   }
 }
-/** The colleagues' PRs that wait for him live in their own view; the card views say so. */
-const reviewView = computed(() => views.value.find(v => v.reviews))
-const showReviewsHint = computed(() => Boolean(reviewView.value?.waiting) && view.value !== reviewView.value?.id && view.value !== 'all')
 
 /** A card with everything under it. */
 function treeOf(g: WorkTreeResponse, cardId: string): WorkTreeResponse {
@@ -570,7 +610,25 @@ const LEGEND = [
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
         <!-- The views: one per card, then Reviews, own PRs, not on a card and All. A strip that scrolls sideways on a small screen. -->
-        <aside class="relative flex min-w-0 max-w-full shrink-0 flex-row gap-1 overflow-x-auto border-b border-border bg-surface p-2 md:w-64 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r">
+        <aside
+          class="relative flex min-w-0 max-w-full shrink-0 flex-row gap-1 overflow-x-auto border-b border-border bg-surface p-2 md:w-[var(--work-sidebar)] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r"
+          :style="{ '--work-sidebar': `${sidebarWidth}px` }"
+        >
+          <!-- The edge of the sidebar: drag it, or use the arrow keys, to change the width. -->
+          <div
+            class="work-sidebar-grip"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Width of the sidebar"
+            :aria-valuenow="sidebarWidth"
+            :aria-valuemin="SIDEBAR_MIN"
+            :aria-valuemax="SIDEBAR_MAX"
+            tabindex="0"
+            data-testid="work-sidebar-grip"
+            @pointerdown="startResize"
+            @keydown.left.prevent="setSidebar(sidebarWidth - 16)"
+            @keydown.right.prevent="setSidebar(sidebarWidth + 16)"
+          />
           <ClientOnly v-if="(graph.boards ?? []).length">
             <PDSTree
               class="min-w-0 flex-1"
@@ -727,20 +785,6 @@ const LEGEND = [
                 </PDSButton>
               </template>
             </PDSCallout>
-            <p
-              v-if="showReviewsHint && reviewView"
-              class="pointer-events-auto rounded-full border border-border bg-surface px-3 py-1 text-sm shadow-sm"
-              data-testid="work-tree-reviews-hint"
-            >
-              {{ reviewView.waiting }} {{ reviewView.waiting === 1 ? 'PR of a colleague waits' : 'PRs of colleagues wait' }} for your review:
-              <button
-                type="button"
-                class="underline"
-                @click="choose(reviewView.id)"
-              >
-                see "{{ reviewView.label }}"
-              </button>
-            </p>
           </div>
 
           <WorkChanges
@@ -976,6 +1020,12 @@ const LEGEND = [
 </template>
 
 <style>
+.work-sidebar-grip { display: none; }
+@media (min-width: 48rem) {
+  .work-sidebar-grip { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 5; display: block; inline-size: 6px; cursor: col-resize; touch-action: none; }
+  .work-sidebar-grip:hover, .work-sidebar-grip:focus-visible { background: var(--pds-color-border-hover); }
+}
+
 .work-flow { position: relative; }
 
 /* The list of views: a row of buttons on a small screen, a column on a big one. */

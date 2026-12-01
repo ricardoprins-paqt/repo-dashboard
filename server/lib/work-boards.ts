@@ -57,10 +57,29 @@ export interface BoardInput {
   orderByWork?: boolean
 }
 
+/**
+ * Where an open PR stands before it can be merged: approvals, unresolved comments, and whether it is ready (not a draft, approved,
+ * checks green, merge state clean) or the first reason it is not. Null when GitHub was not asked.
+ */
+export function mergeState(info: WorkPrInfo): WorkNode['merge'] {
+  const s = info.reviewState
+  if (!s || info.state !== 'OPEN') return null
+  let blocker: string | null = null
+  if (info.isDraft) blocker = 'draft'
+  else if (info.reviewDecision === 'CHANGES_REQUESTED') blocker = 'changes requested'
+  else if (s.mergeState === 'DIRTY') blocker = 'conflicts'
+  else if (s.checks === 'failure') blocker = 'checks failing'
+  else if (s.checks === 'pending') blocker = 'checks running'
+  else if (info.reviewDecision !== 'APPROVED') blocker = 'needs approval'
+  else if (s.mergeState === 'BEHIND') blocker = 'behind its base'
+  else if (s.mergeState !== 'CLEAN') blocker = s.mergeState === 'BLOCKED' ? 'blocked' : 'not clean'
+  return { approvals: s.approvals, openComments: s.openComments, ready: blocker === null, blocker }
+}
+
 const shortRepo = (repo: string) => repo.split('/')[1] ?? repo
 
 const base = (n: Pick<WorkNode, 'id' | 'kind' | 'title'> & Partial<WorkNode>): WorkNode => ({
-  board: null, attach: null, done: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
+  board: null, attach: null, merge: null, done: null, draft: null, review: null, subtitle: null, session: null, since: null, waitsForYou: false, critical: false, muted: false, external: false, items: [], sessions: [], status: null, tasks: 0, prs: 0, waiting: 0, folded: 0, unfolded: false, hideStamp: '', links: [], url: null, route: null, ...n,
 })
 
 /**
@@ -107,6 +126,7 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       review: info.reviewDecision,
       muted: info.isDraft && info.state === 'OPEN',
       external,
+      merge: mergeState(info),
       done: info.state === 'OPEN' ? null : { at: info.doneAt ?? '', what: info.state === 'MERGED' ? 'Merged' : 'Closed', note: info.state === 'MERGED' && info.mergedBy ? `by ${info.mergedBy}` : null },
       // His own PR waits for him when changes are requested; a colleague's when his review is asked.
       items: rows.map(itemRow),

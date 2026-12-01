@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox'
 import type { ApiBoard, ApiPr, ApiTopic, BoardDefinition } from '../../server/lib/work-graph'
 import { buildBoardsFromGraph, selectPrs, toPrInfo } from '../../server/lib/work-graph'
+import { mergeState } from '../../server/lib/work-boards'
+import { toReviewState } from '../../server/lib/work-tree-prs'
 
 const NOW = Date.parse('2026-11-30T12:00:00Z')
 const day = (n: number) => new Date(NOW - n * 86_400_000).toISOString()
@@ -130,5 +132,41 @@ describe('the boards from the database', () => {
   it('lists the open PRs of Ricardo that no board shows under "Not tied"', () => {
     const { untied } = build([board('x', { shape: 'pr-graph', include: { repos: ['o/a'] } })], [apiPr('o/a', 1), apiPr('o/other', 2)])
     expect(untied.nodes.filter(n => n.kind === 'pr').map(n => n.attach)).toEqual(['o/other#2'])
+  })
+})
+
+describe('where a PR stands before it can be merged', () => {
+  const base = (partial: Record<string, unknown>) => ({ ...toPrInfo(apiPr('o/a', 1), me), reviewDecision: 'APPROVED', reviewState: { approvals: 2, openComments: 0, checks: 'success' as const, mergeState: 'CLEAN' }, ...partial })
+  const merge = (partial: Record<string, unknown>) => mergeState(base(partial) as Parameters<typeof mergeState>[0])
+
+  it('is ready when it is not a draft, approved, with green checks and a clean merge state', () => {
+    expect(merge({})).toEqual({ approvals: 2, openComments: 0, ready: true, blocker: null })
+  })
+
+  it('gives the first reason it is not ready, with the counts', () => {
+    const state = (checks: 'success' | 'failure' | 'pending' | null, mergeStateValue: string | null, extra = {}) => ({ reviewState: { approvals: 1, openComments: 3, checks, mergeState: mergeStateValue }, ...extra })
+    expect(merge({ isDraft: true })?.blocker).toBe('draft')
+    expect(merge({ reviewDecision: 'CHANGES_REQUESTED' })?.blocker).toBe('changes requested')
+    expect(merge(state('success', 'DIRTY'))?.blocker).toBe('conflicts')
+    expect(merge(state('failure', 'CLEAN'))?.blocker).toBe('checks failing')
+    expect(merge(state('pending', 'CLEAN'))?.blocker).toBe('checks running')
+    expect(merge(state('success', 'CLEAN', { reviewDecision: 'REVIEW_REQUIRED' }))?.blocker).toBe('needs approval')
+    expect(merge(state('success', 'BEHIND'))?.blocker).toBe('behind its base')
+    expect(merge(state('success', 'BLOCKED'))).toMatchObject({ approvals: 1, openComments: 3, blocker: 'blocked' })
+  })
+
+  it('is unknown when GitHub was not asked, and for PRs that are not open', () => {
+    expect(mergeState(toPrInfo(apiPr('o/a', 1), me))).toBeNull()
+    expect(merge({ state: 'MERGED' })).toBeNull()
+  })
+
+  it('reads approvals, unresolved comments, checks and merge state from GitHub\'s answer', () => {
+    expect(toReviewState({
+      latestReviews: { nodes: [{ state: 'APPROVED' }, { state: 'COMMENTED' }, { state: 'APPROVED' }] },
+      reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] },
+      mergeStateStatus: 'CLEAN',
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
+    })).toEqual({ approvals: 2, openComments: 2, checks: 'success', mergeState: 'CLEAN' })
+    expect(toReviewState({ latestReviews: null, reviewThreads: null, mergeStateStatus: null, commits: { nodes: [] } })).toEqual({ approvals: 0, openComments: 0, checks: null, mergeState: null })
   })
 })

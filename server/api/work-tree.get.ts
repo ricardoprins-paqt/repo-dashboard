@@ -1,11 +1,11 @@
 import type { InboxOverview } from '#shared/types/inbox'
 import type { CardsResponse } from '#shared/types/focus'
-import type { WorkBoard, WorkHidden, WorkNode, WorkEdge, WorkPrInfo, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
+import type { WorkBoard, WorkHidden, WorkNode, WorkEdge, WorkPrInfo, WorkPrState, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
 import { fetchViewer } from '../lib/github'
 import { buildWorkTree, cardOf, prKey, taskPrKeys } from '../lib/work-tree'
 import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, MINE_BOARD, OTHERS_BOARD, PDS_ORG } from '../lib/work-boards'
 import { DECISIONS_BOARD, GROUP_BOARDS, UNTIED_BOARD } from '../lib/work-groups'
-import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } from '../lib/work-tree-prs'
+import { cachedViewer, fetchPrs, fetchReviewStates, fetchStackParents, searchRepoPrs, searchWork } from '../lib/work-tree-prs'
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
 import { buildBoardsFromGraph, toGroup } from '../lib/work-graph'
@@ -37,7 +37,11 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     ]).catch(() => null)
     if (fromDb) {
       const [boardsRes, topicsRes, relationsRes, prsRes] = fromDb
-      const built = buildBoardsFromGraph({ graph: { boards: boardsRes.boards, topics: topicsRes.topics, relations: relationsRes.relations, prs: prsRes.prs, me: boardsRes.me }, tasks, hidden: hiddenStamps })
+      // Approvals, open comments, checks and merge state of the open PRs, from GitHub; when it is slow the cards show without them
+      // and the next look has them (the answers are kept for two minutes).
+      const asking = fetchReviewStates(prsRes.prs.filter(p => p.state === 'OPEN').map(p => p.key)).catch(() => new Map<string, WorkPrState>())
+      const reviewStates = await Promise.race([asking, new Promise<Map<string, WorkPrState>>(resolve => setTimeout(() => resolve(new Map()), 20000))])
+      const built = buildBoardsFromGraph({ reviewStates, graph: { boards: boardsRes.boards, topics: topicsRes.topics, relations: relationsRes.relations, prs: prsRes.prs, me: boardsRes.me }, tasks, hidden: hiddenStamps })
       // A card board without a PR is not worth a place in the list.
       const all = [...built.boards.filter(b => b.board.prs > 0 || b.board.status !== 'ready' || b.board.pinned || b.board.createdBy !== 'seed'), ...(built.untied.nodes.length ? [built.untied] : [])]
       const hiddenIds = all.flatMap(b => b.hiddenIds)

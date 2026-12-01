@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { WorkPrInfo } from '../../shared/types/work-tree.ts'
+import type { WorkPrInfo, WorkPrState } from '../../shared/types/work-tree.ts'
 import { isBaseBranch } from './work-tree.ts'
 
 const execFileAsync = promisify(execFile)
@@ -302,5 +302,64 @@ export async function searchRepoPrs(wanted: Array<{ repo: string, label?: string
     for (const repo of list) out.set(`${repo}|${label}`, [])
     for (const h of hits) if (!isBot(h)) out.get(`${h.repository.nameWithOwner}|${label}`)?.push(keyOf(h))
   }
+  return out
+}
+
+interface RawReviewState {
+  latestReviews: { nodes: Array<{ state: string }> } | null
+  reviewThreads: { nodes: Array<{ isResolved: boolean }> } | null
+  mergeStateStatus: string | null
+  commits: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> } | null
+}
+
+const REVIEW_FIELDS = `mergeStateStatus latestReviews(first: 30) { nodes { state } } reviewThreads(first: 100) { nodes { isResolved } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`
+
+/** GitHub's answer as the review state: approvals, unresolved comments, the checks and the merge state. */
+export function toReviewState(raw: RawReviewState): WorkPrState {
+  const rollup = raw.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? null
+  return {
+    approvals: (raw.latestReviews?.nodes ?? []).filter(r => r.state === 'APPROVED').length,
+    openComments: (raw.reviewThreads?.nodes ?? []).filter(t => !t.isResolved).length,
+    checks: rollup === 'SUCCESS' ? 'success' : rollup === 'FAILURE' || rollup === 'ERROR' ? 'failure' : rollup === 'PENDING' || rollup === 'EXPECTED' ? 'pending' : null,
+    mergeState: raw.mergeStateStatus,
+  }
+}
+
+const reviewCache = new Map<string, { at: number, state: WorkPrState | null }>()
+
+/**
+ * The review state of open PRs by key, one GraphQL query per repo (batches of 40), kept for two minutes. A PR GitHub does not answer
+ * for simply has none: its card shows what the status service knows.
+ */
+export async function fetchReviewStates(keys: string[]): Promise<Map<string, WorkPrState>> {
+  const out = new Map<string, WorkPrState>()
+  const missing: string[] = []
+  for (const key of new Set(keys)) {
+    const hit = reviewCache.get(key)
+    if (hit && Date.now() - hit.at < TTL_MS) {
+      if (hit.state) out.set(key, hit.state)
+    }
+    else missing.push(key)
+  }
+  const byRepo = new Map<string, number[]>()
+  for (const key of missing) {
+    const [repo, number] = key.split('#') as [string, string]
+    byRepo.set(repo, [...(byRepo.get(repo) ?? []), Number(number)])
+  }
+  const batches: Array<{ repo: string, numbers: number[] }> = []
+  for (const [repo, numbers] of byRepo) for (let i = 0; i < numbers.length; i += BATCH) batches.push({ repo, numbers: numbers.slice(i, i + BATCH) })
+  await pool(batches, CONCURRENCY, async ({ repo, numbers }) => {
+    const [owner, name] = splitRepo(repo)
+    const aliases = numbers.map(n => `p${n}: pullRequest(number: ${n}) { ${REVIEW_FIELDS} }`).join('\n')
+    const data = await graphql<{ repository: Record<string, RawReviewState | null> | null }>(`query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${aliases} } }`)
+    for (const n of numbers) {
+      const raw = data?.repository?.[`p${n}`] ?? null
+      const state = raw ? toReviewState(raw) : null
+      // No answer (SSO, rate limit): asked again in a short while.
+      reviewCache.set(`${repo}#${n}`, { at: data?.repository ? Date.now() : Date.now() - TTL_MS + 20_000, state })
+      if (state) out.set(`${repo}#${n}`, state)
+    }
+  })
   return out
 }

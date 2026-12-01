@@ -180,7 +180,7 @@ test('folds a parent with many branches to twelve, until unfolded', async ({ pag
   await expect(drawn).toHaveCount(12)
 })
 
-test('says in the card views where the PRs of colleagues are, and shows the count on the Reviews button', async ({ page }) => {
+test('shows the count on the Reviews button, and no hint about the reviews in the other views', async ({ page }) => {
   const reviews = { ...fixtureNode('card:1'), id: 'reviews', title: 'Reviews for you', status: 'reviews', tasks: 0, prs: 2, waiting: 2, muted: false }
   const colleaguePr = (n: number) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/app#${300 + n}`, title: `Colleague PR ${n}`, waitsForYou: true, external: true, url: `https://github.com/acme/app/pull/${300 + n}`, links: [] })
   await page.route('**/api/work-tree**', route => route.fulfill({
@@ -193,10 +193,9 @@ test('says in the card views where the PRs of colleagues are, and shows the coun
   await page.goto('/work-tree')
   const buttons = page.getByTestId('work-tree-views').locator('button')
   await expect(buttons.filter({ hasText: 'Reviews for you' })).toContainText('2 to review')
-  await expect(page.getByTestId('work-tree-reviews-hint')).toContainText('2 PRs of colleagues wait for your review')
-  await page.getByTestId('work-tree-reviews-hint').getByRole('button').click()
-  await expect(page.getByTestId('work-node-pr:acme/app#301')).toBeVisible()
   await expect(page.getByTestId('work-tree-reviews-hint')).toHaveCount(0)
+  await buttons.filter({ hasText: 'Reviews for you' }).click()
+  await expect(page.getByTestId('work-node-pr:acme/app#301')).toBeVisible()
 })
 
 test('"Not for me" hides a PR on the server, and the Hidden view shows it again on request', async ({ page }) => {
@@ -468,4 +467,42 @@ test('a board whose AI job failed says why and runs the job again', async ({ pag
   await expect(notice).toContainText('The AI gave no JSON')
   await notice.getByRole('button', { name: 'Try again' }).click()
   await expect.poll(() => posts[0]).toEqual({ action: 'retry', job: 41 })
+})
+
+test('PR cards show approvals, open comments and whether the PR can be merged', async ({ page }) => {
+  const ready = { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#3', merge: { approvals: 2, openComments: 0, ready: true, blocker: null } }
+  const blocked = { ...fixtureNode('pr:acme/app#2'), merge: { approvals: 1, openComments: 3, ready: false, blocker: 'conflicts' } }
+  await page.route('**/api/work-tree**', route => route.fulfill({ json: { ...workTreeFixture, nodes: workTreeFixture.nodes.map(n => (n.id === ready.id ? ready : n.id === blocked.id ? blocked : n)) } }))
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const a = page.getByTestId('work-node-pr:acme/api#3').getByTestId('work-node-merge')
+  await expect(a).toContainText('✓ 2')
+  await expect(a).toContainText('Ready to merge')
+  const b = page.getByTestId('work-node-pr:acme/app#2').getByTestId('work-node-merge')
+  await expect(b).toContainText('3 open comments')
+  await expect(b).toContainText('Not ready: conflicts')
+})
+
+test('the sidebar can be resized by its edge or the arrow keys, within limits, and the width is remembered', async ({ page }) => {
+  test.skip(test.info().project.name === 'mobile-chromium', 'The sidebar is a row on a phone')
+  await page.goto('/work-tree')
+  const aside = page.getByTestId('work-tree-views').locator('xpath=ancestor::aside')
+  const grip = page.getByTestId('work-sidebar-grip')
+  const width = async () => (await aside.boundingBox())!.width
+  await expect(grip).toBeVisible()
+  const before = await width()
+  const box = (await grip.boundingBox())!
+  await page.mouse.move(box.x + 3, box.y + 100)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 103, box.y + 100, { steps: 5 })
+  await page.mouse.up()
+  expect(await width()).toBeGreaterThan(before + 80)
+  await grip.focus()
+  for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowRight')
+  expect(await width()).toBe(512)
+  for (let i = 0; i < 60; i++) await page.keyboard.press('ArrowLeft')
+  expect(await width()).toBe(192)
+  await page.keyboard.press('ArrowRight')
+  await page.reload()
+  expect(await width()).toBe(208)
 })

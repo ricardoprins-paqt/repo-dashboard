@@ -306,7 +306,7 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
       error: b.error,
       createdBy: b.created_by,
       definition: b.definition as unknown as Record<string, unknown>,
-      prs: things.length,
+      prs: things.filter(n => n.kind === 'pr' || shape === 'decisions').length,
       waiting: waitingOf(nodes.filter(n => n.done === null)),
     }
     return { board, nodes, edges: result.edges, hiddenIds: result.hiddenIds ?? [] }

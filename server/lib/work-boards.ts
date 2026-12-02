@@ -115,7 +115,8 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       const d = itemDone(i)
       return d !== null && Date.parse(d.at) >= doneSince
     })
-    const waitingRows = rows.filter(i => i.status === 'open' && i.needs_you)
+    // Only a review waits on the PR itself; a decision or question is a node of its own under the PR and counts there.
+    const waitingRows = rows.filter(i => i.status === 'open' && i.needs_you && i.kind === 'review')
     nodes.set(id, base({
       id,
       board: def.id,
@@ -130,7 +131,7 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       merge: mergeState(info),
       done: info.state === 'OPEN' ? null : { at: info.doneAt ?? '', what: info.state === 'MERGED' ? 'Merged' : 'Closed', note: info.state === 'MERGED' && info.mergedBy ? `by ${info.mergedBy}` : null },
       // His own PR waits for him when changes are requested; a colleague's when his review is asked.
-      // A plain review item is not a row: the node already says it waits for him, and the card links the item.
+      // A plain review item is not a node: the PR already says it waits for him, and the card links the item. The rest become nodes below.
       items: rows.filter(i => i.kind !== 'review').map(itemRow),
       critical: waitingRows.some(i => i.severity === 'critical'),
       waitsForYou: info.state !== 'OPEN' ? false : waitingRows.length > 0 || (mine ? changes : info.reviewRequested),
@@ -138,7 +139,7 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       url: info.url,
       links: [
         { label: `${shortRepo(info.repo)} #${info.number}`, url: info.url, route: null },
-        ...waitingRows.filter(i => i.kind === 'review').map((i): WorkLink => ({ label: `I-${i.id}`, url: null, route: `/inbox#I-${i.id}` })),
+        ...waitingRows.map((i): WorkLink => ({ label: `I-${i.id}`, url: null, route: `/inbox#I-${i.id}` })),
       ],
     }))
     return id
@@ -237,6 +238,32 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
     if (n.kind === 'repo' && ![...edges.values()].some(e => e.source === n.id)) nodes.delete(n.id)
   }
 
+  // An open decision or question is a node of its own under what it is about (a PR, or the lead when it is about no PR); the nodes
+  // that held it as rows keep only their title and count. Answered ones stay greyed with the answer, as finished PRs do.
+  for (const holder of [...nodes.values()]) {
+    if (holder.kind === 'item' || !holder.items.length) continue
+    for (const row of holder.items) {
+      const id = `item:${row.id}@${def.id}`
+      if (nodes.has(id)) continue
+      nodes.set(id, base({
+        id,
+        board: def.id,
+        kind: 'item',
+        title: row.title,
+        subtitle: `${row.kind === 'question' ? 'Question' : row.kind === 'conflict' ? 'Conflict' : row.kind === 'review' ? 'Review' : 'Decision'} I-${row.id}`,
+        since: row.created,
+        waitsForYou: row.done === null && row.waits,
+        critical: row.done === null && row.critical,
+        done: row.done ? { at: row.done.at, what: row.kind === 'decision' || row.kind === 'question' ? 'Answered' : 'Closed', note: row.done.text } : null,
+        items: [row],
+        route: row.route,
+        links: [{ label: `I-${row.id}`, url: null, route: row.route }],
+      }))
+      edge(holder.id, id, 'structure')
+    }
+    holder.items = []
+  }
+
   // Per repo: how many PRs and how many wait for Ricardo.
   for (const n of nodes.values()) {
     if (n.kind !== 'repo' && n.kind !== 'group') continue
@@ -270,8 +297,6 @@ function leadNode(def: BoardDef, group: WorkGroupDef, items: Map<number, InboxIt
     subtitle: group.hint ?? null,
     status: 'topic',
     hideStamp: 'group',
-    waitsForYou: rows.some(i => i.status === 'open'),
-    critical: rows.some(i => i.status === 'open' && i.severity === 'critical'),
     items: rows.map(itemRow),
     links: [
       ...(group.docs ?? []).map((d): WorkLink => ({ label: d.label, url: d.url, route: null })),

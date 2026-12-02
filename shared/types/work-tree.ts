@@ -11,6 +11,9 @@ export interface WorkNodeItem {
   kind: 'decision' | 'question' | 'review' | 'conflict' | 'fyi'
   title: string
   critical: boolean
+  /** When it was created, and whether it waits for Ricardo (open and his turn). */
+  created: string
+  waits: boolean
   /** What the session wrote about it, and the answers it offers; shown when the row is opened. */
   body: string
   options: string[]

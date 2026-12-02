@@ -106,7 +106,7 @@ const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b,
   }
   const roots = inBoard.filter(n => !edgesIn.some(e => e.target === n.id)).map((n, j) => {
     const under = below(n.id)
-    const things = under.filter(x => x.kind === 'pr' || x.kind === 'item')
+    const things = under.filter(x => x.kind === 'pr' || (x.kind === 'item' && b.definition?.shape === 'decisions'))
     return { id: `root:${b.id}|${n.id}`, label: n.title, slot: `s${i}-${j}`, count: things.length, waiting: waitingOf([n, ...under]) }
   }).sort((x, y) => y.waiting - x.waiting || x.label.localeCompare(y.label))
   return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, status: b.status, ...(roots.length > 1 ? { children: roots } : {}) }

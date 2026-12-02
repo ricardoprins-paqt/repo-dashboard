@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Handle, Position } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
-import type { WorkLink, WorkNode, WorkNodeKind } from '#shared/types/work-tree'
+import type { WorkLink, WorkNode, WorkNodeItem, WorkNodeKind } from '#shared/types/work-tree'
 
 /**
  * One node of the work tree: what it is, its title, who and how old, a clear mark when it waits for Ricardo, and a visible link
@@ -20,6 +20,7 @@ const ROWS_SHOWN = 3
 
 const NuxtLink = resolveComponent('NuxtLink')
 const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
+const openItem = inject<(item: WorkNodeItem) => void>('workTreeOpenItem', () => {})
 const hide = inject<(node: WorkNode) => void>('workTreeHide', () => {})
 const topics = inject<Ref<Array<{ id: string, title: string }>>>('workTreeTopics', ref([]))
 const attach = inject<(ref: string, topic: string) => void>('workTreeAttach', () => {})
@@ -29,7 +30,10 @@ function onAttach(event: Event) {
   select.value = ''
 }
 const node = computed(() => props.data)
-const kind = computed(() => KIND[node.value.kind])
+/** A decision or question node: its title opens the answer slideover. */
+const item = computed(() => (node.value.kind === 'item' ? (node.value.items[0] ?? null) : null))
+const ITEM_KIND = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', fyi: 'FYI' } as const
+const kind = computed(() => (item.value ? { ...KIND.item, label: ITEM_KIND[item.value.kind] } : KIND[node.value.kind]))
 /** The title opens the thing the node is about: the PR on GitHub, the item or task or card in the dashboard. */
 const titleLink = computed<WorkLink>(() => ({ label: node.value.title, url: node.value.url, route: node.value.route }))
 const hasTitleLink = computed(() => titleLink.value.url !== null || titleLink.value.route !== null)
@@ -118,9 +122,17 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
           class="work-node__meta"
         >someone else's</span>
       </span>
+      <button
+        v-if="item"
+        type="button"
+        class="work-node__title work-node__title--link nodrag nowheel nopan"
+        @click="openItem(item)"
+      >
+        {{ node.title }}
+      </button>
       <component
         :is="titleLink.url !== null ? 'a' : NuxtLink"
-        v-if="hasTitleLink"
+        v-else-if="hasTitleLink"
         :href="titleLink.url ?? undefined"
         :to="titleLink.url === null ? titleLink.route : undefined"
         :target="titleLink.url !== null ? '_blank' : undefined"
@@ -200,18 +212,15 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         </select>
       </label>
       <ul
-        v-if="node.items.length"
+        v-if="node.items.length && node.kind !== 'item'"
         class="work-node__rows"
         aria-label="Waiting for you"
       >
         <li
-          v-for="item in node.items.slice(0, ROWS_SHOWN)"
-          :key="item.id"
+          v-for="row in node.items.slice(0, ROWS_SHOWN)"
+          :key="row.id"
         >
-          <WorkItemRow
-            :item="item"
-            :always="node.kind === 'item'"
-          />
+          <WorkItemRow :item="row" />
         </li>
         <li
           v-if="node.items.length > ROWS_SHOWN"

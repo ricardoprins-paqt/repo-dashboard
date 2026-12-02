@@ -82,7 +82,7 @@ export function itemDone(item: InboxItem): { at: string, text: string } | null {
 
 /** An item as a row on the node it is about; the page can answer it there while it is open. */
 export function itemRow(item: InboxItem): WorkNodeItem {
-  return { id: item.id, kind: item.kind, title: item.title, critical: item.severity === 'critical', body: item.body.slice(0, 1500), options: item.options, done: itemDone(item), route: `/inbox#I-${item.id}` }
+  return { id: item.id, kind: item.kind, title: item.title, critical: item.severity === 'critical', created: item.created, waits: item.status === 'open' && item.needs_you, body: item.body.slice(0, 1500), options: item.options, done: itemDone(item), route: `/inbox#I-${item.id}` }
 }
 
 export function workRank(info: Pick<WorkPrInfo, 'title' | 'head'> | undefined): number | null {

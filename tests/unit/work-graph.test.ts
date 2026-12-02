@@ -64,8 +64,9 @@ describe('items name their own place', () => {
     const t = task(1, [{ id: 8, kind: 'decision', status: 'open', title: 'A', topic: 'charts' }, { id: 9, kind: 'decision', status: 'open', title: 'B', about: 'topic:charts' }])
     const { boards: built, untied } = build(boards, prs, { topics, tasks: [t] })
     const lead = built[1]!.nodes.find(n => n.id === 'group:t:charts')!
-    expect(lead.items.map(i => i.id)).toEqual([8, 9])
-    expect(lead).toMatchObject({ waitsForYou: true, waiting: 2 })
+    const under = (id: string) => built[1]!.edges.filter(e => e.source === id).map(e => e.target)
+    expect(under(lead.id)).toEqual(['item:8@t', 'item:9@t'])
+    expect(lead).toMatchObject({ items: [], waiting: 2 })
     expect(built[2]!.edges.filter(e => e.source === 'group:decisions:charts')).toHaveLength(2)
     expect(untied.nodes.some(n => n.kind === 'item')).toBe(false)
   })
@@ -78,8 +79,10 @@ describe('items name their own place', () => {
     ])
     const { boards: built } = build(boards, prs, { topics, tasks: [t] })
     const node = built[0]!.nodes.find(n => n.id === 'pr:o/a#1@prs')!
-    expect(node.items.map(i => i.id)).toEqual([10, 11, 12])
-    expect(node.items[2]!.done).toMatchObject({ text: 'Yes' })
+    const kids = built[0]!.edges.filter(e => e.source === node.id).map(e => built[0]!.nodes.find(n => n.id === e.target)!)
+    expect(kids.map(k => k.id)).toEqual(['item:10@prs', 'item:11@prs', 'item:12@prs'])
+    expect(kids[2]!.done).toMatchObject({ what: 'Answered', note: 'Yes' })
+    expect(node.items).toEqual([])
   })
 })
 
@@ -98,15 +101,19 @@ describe('items about a PR sit on the PR, not on its topic', () => {
     const { boards: built } = build(boards, prs, { topics, tasks: [t] })
     const nodes = built[0]!.nodes
     const pr = (n: number) => nodes.find(x => x.id === `pr:o/app#${n}@m`)!
+    const edges = built[0]!.edges
+    const kids = (id: string) => edges.filter(e => e.source === id).map(e => e.target)
     expect(pr(260)).toMatchObject({ waitsForYou: true, items: [] })
     expect(pr(260).links.some(l => l.label === 'I-600')).toBe(true)
-    expect(pr(261).items.map(i => i.id)).toEqual([601])
-    expect(pr(262).items.map(i => i.id)).toEqual([602])
+    expect(kids(pr(261).id)).toEqual(['item:601@m'])
+    expect(kids(pr(262).id)).toEqual(['item:602@m'])
     const lead = nodes.find(x => x.id === 'group:m:app')!
-    expect(lead.items.map(i => i.id)).toEqual([631])
+    expect(kids(lead.id)).toContain('item:631@m')
+    expect(kids(lead.id)).not.toContain('item:601@m')
+    expect(lead.items).toEqual([])
   })
 
-  it('counts a PR once and a lead row once: the lead, the board and the sidebar agree', () => {
+  it('counts a PR once and a decision node once: the lead, the board and the sidebar agree', () => {
     const { boards: built } = build(boards, prs, { topics, tasks: [t] })
     const lead = built[0]!.nodes.find(x => x.id === 'group:m:app')!
     expect(lead.waiting).toBe(4)

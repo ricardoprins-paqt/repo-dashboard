@@ -159,7 +159,10 @@ describe('a board of topics and projects', () => {
     expect(edges.some(e => e.source === m(ci.key) && e.target === m(back.key))).toBe(true)
     expect(edges.some(e => e.source === m(back.key) && e.target === m(front.key))).toBe(true)
     expect(nodes.find(n => n.id === 'group:maintenance:pk')!.links).toMatchObject([{ label: 'Plan', url: 'https://example.com/plan' }])
-    expect(nodes.find(n => n.id === 'group:maintenance:empty')).toMatchObject({ waitsForYou: true, critical: true, waiting: 1, items: [{ id: decision.id }] })
+    // The decision is a node of its own under the lead; the lead keeps only its title and the count.
+    expect(nodes.find(n => n.id === 'group:maintenance:empty')).toMatchObject({ waiting: 1, items: [] })
+    expect(nodes.find(n => n.id === `item:${decision.id}@maintenance`)).toMatchObject({ kind: 'item', waitsForYou: true, critical: true })
+    expect(edges.some(e => e.source === 'group:maintenance:empty' && e.target === `item:${decision.id}@maintenance`)).toBe(true)
   })
 
   it('puts the parent of a stack under the lead of its child', () => {

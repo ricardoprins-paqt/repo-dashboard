@@ -3,14 +3,10 @@ import type { WorkNodeItem } from '#shared/types/work-tree'
 
 /**
  * An open item on the node it is about, compact: kind badge and short title on one line. The text the session wrote and the answer
- * form open in the slideover of the page on a click (as on the inbox); on the decisions board the node is the item itself, so it
- * shows the detail inline.
+ * form open in the slideover of the page on a click (as on the inbox). Only the card views still list items as rows; on the boards
+ * an open decision or question is a node of its own.
  */
-const props = defineProps<{
-  item: WorkNodeItem
-  /** The node is the item itself (the decisions board): the detail shows in the node, without the row. */
-  always?: boolean
-}>()
+const props = defineProps<{ item: WorkNodeItem }>()
 
 const LABEL = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', fyi: 'FYI' } as const
 const openItem = inject<(item: WorkNodeItem) => void>('workTreeOpenItem', () => {})
@@ -21,12 +17,7 @@ const openItem = inject<(item: WorkNodeItem) => void>('workTreeOpenItem', () => 
     class="work-item"
     :data-testid="`work-item-${item.id}`"
   >
-    <WorkItemDetail
-      v-if="always"
-      :item="item"
-    />
     <button
-      v-else
       type="button"
       class="work-row nodrag nowheel nopan"
       :class="{ 'work-row--critical': item.critical && !item.done, 'work-row--done': item.done !== null }"

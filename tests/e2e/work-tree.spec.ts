@@ -336,7 +336,7 @@ test('answers an item on its node and attaches an untied one to a topic', async 
   const lead = { ...fixtureNode('repo:card:1:acme/app'), id: 'group:decisions:t', board: 'decisions', kind: 'group' as const, title: 'A topic' }
   const decision = {
     ...fixtureNode('pr:acme/api#3'), id: 'item:5@decisions', board: 'decisions', kind: 'item' as const, title: 'Which size?', waitsForYou: true, attach: 'I-5', draft: null, links: [],
-    items: [{ id: 5, kind: 'decision' as const, title: 'Which size?', critical: false, body: 'Small or large.', options: ['Small', 'Large'], done: null, route: '/inbox#I-5' }],
+    items: [{ id: 5, kind: 'decision' as const, title: 'Which size?', critical: false, created: '2026-11-30T08:00:00Z', waits: true, body: 'Small or large.', options: ['Small', 'Large'], done: null, route: '/inbox#I-5' }],
   }
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
@@ -358,11 +358,15 @@ test('answers an item on its node and attaches an untied one to a topic', async 
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
   const node = page.getByTestId('work-node-item:5@decisions')
-  await expect(node).toContainText('Small or large.')
-  await node.getByRole('button', { name: 'Large' }).click()
+  await expect(node).toContainText('Decision')
+  // The title opens the answer in the slideover.
+  await node.getByRole('button', { name: 'Which size?' }).dispatchEvent('click')
+  const detail = page.getByTestId('work-item-detail')
+  await expect(detail).toContainText('Small or large.')
+  await detail.getByRole('button', { name: 'Large' }).click()
   await expect.poll(() => posts[0]).toEqual({ url: '/api/inbox', body: { action: 'answer', id: 5, answer: 'Large' } })
-  await node.getByLabel('Your answer to: Which size?').fill('Medium')
-  await node.getByRole('button', { name: 'Send' }).click()
+  await detail.getByLabel('Your answer to: Which size?').fill('Medium')
+  await detail.getByRole('button', { name: 'Send' }).click()
   await expect.poll(() => posts[1]?.body).toEqual({ action: 'answer', id: 5, answer: 'Medium' })
 
   await node.getByRole('combobox').selectOption('topic-a')

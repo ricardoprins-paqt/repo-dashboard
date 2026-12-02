@@ -22,12 +22,12 @@ export const workTreeFixture: WorkTreeResponse = {
     node({
       id: 'pr:acme/app#1', kind: 'pr', hideStamp: 'OPEN|false|false|', title: 'Base widgets', subtitle: 'app #1 · colleague', external: true, waitsForYou: true, critical: true, url: 'https://github.com/acme/app/pull/1',
       links: [{ label: 'app #1', url: 'https://github.com/acme/app/pull/1', route: null }],
-      items: [{ id: 11, kind: 'review', title: 'Review the base widgets', critical: true, body: '', options: [], done: null, route: '/inbox#I-11' }],
+      items: [{ id: 11, kind: 'review', title: 'Review the base widgets', critical: true, created: '2026-11-29T08:00:00Z', waits: true, body: '', options: [], done: null, route: '/inbox#I-11' }],
     }),
     node({
       id: 'pr:acme/app#2', kind: 'pr', title: 'Widget sizes on the base', subtitle: 'app #2 · ricardo', waitsForYou: true, url: 'https://github.com/acme/app/pull/2',
       links: [{ label: 'app #2', url: 'https://github.com/acme/app/pull/2', route: null }],
-      items: [{ id: 10, kind: 'decision', title: 'Which widget size?', critical: false, body: '', options: [], done: null, route: '/inbox#I-10' }],
+      items: [{ id: 10, kind: 'decision', title: 'Which widget size?', critical: false, created: '2026-11-29T08:00:00Z', waits: true, body: '', options: [], done: null, route: '/inbox#I-10' }],
       sessions: [{ id: 1, session: 4, status: 'working', title: 'Build the widgets', route: '/inbox#task-1' }],
     }),
     node({ id: 'repo:card:1:acme/api', kind: 'repo', title: 'api', subtitle: 'acme', status: 'repo', hideStamp: 'group', prs: 1, url: 'https://github.com/acme/api/pulls' }),

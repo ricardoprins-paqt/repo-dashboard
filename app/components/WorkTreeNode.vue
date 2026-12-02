@@ -45,6 +45,8 @@ const cardCounts = computed(() => {
     : `${n.tasks} ${n.tasks === 1 ? 'task' : 'tasks'} · ${n.prs} ${n.prs === 1 ? 'PR' : 'PRs'}`
   return n.waiting ? `${things} · ${n.waiting} wait for you` : `${things} · nothing waits for you`
 })
+/** A merged PR: purple (the dashboard's own colour, app/assets/css/tailwind.css); a closed one stays grey. */
+const merged = computed(() => node.value.kind === 'pr' && node.value.done?.what === 'Merged')
 const doneDate = (at: string) => (at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'an unknown day')
 const reviewLabel = computed(() => ({ APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review needed' } as Record<string, string>)[node.value.review ?? ''] ?? '')
 const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
@@ -55,7 +57,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
     class="work-node"
     :class="[
       `work-node--${node.kind}`,
-      { 'work-node--done': node.done !== null, 'work-node--waits': node.waitsForYou, 'work-node--critical': node.critical, 'work-node--muted': node.muted, 'work-node--draft': node.draft === true, 'work-node--external': node.external },
+      { 'work-node--done': node.done !== null, 'work-node--merged': merged, 'work-node--waits': node.waitsForYou, 'work-node--critical': node.critical, 'work-node--muted': node.muted, 'work-node--draft': node.draft === true, 'work-node--external': node.external },
     ]"
     :data-testid="`work-node-${node.id}`"
   >
@@ -83,7 +85,8 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         <PDSBadge
           v-if="node.done"
           size="sm"
-          appearance="outlined"
+          :appearance="merged ? 'subtle' : 'outlined'"
+          :class="{ 'work-badge--merged': merged }"
         >
           {{ node.done.what }}
         </PDSBadge>
@@ -289,13 +292,15 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 
 <style scoped>
 .work-node {
+  /* The one background of every node: variants change the border and the opacity of the content, never this. */
+  --wt-node-bg: var(--pds-color-surface, Canvas);
   box-sizing: border-box;
   width: 100%;
   min-height: 100%;
   border: 1px solid var(--pds-color-border);
   border-inline-start-width: 4px;
   border-radius: 0.5rem;
-  background: var(--pds-color-surface);
+  background-color: var(--wt-node-bg);
   color: var(--pds-color-foreground);
 }
 
@@ -412,7 +417,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-node--card {
-  background: var(--pds-color-neutral-muted);
+  --wt-node-bg: var(--pds-color-neutral-muted, Canvas);
   border-inline-start-color: var(--pds-color-foreground);
 }
 
@@ -439,22 +444,25 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   box-shadow: 0 0 0 2px var(--pds-color-danger);
 }
 
-.work-node--done,
-.work-node--done.work-node--draft {
-  border-style: solid;
-  background: var(--pds-color-background);
-  filter: grayscale(1);
-  opacity: 0.7;
+/* Finished: a solid grey border and quieter content. The node itself stays opaque, so the canvas never shows through. */
+.work-node--done { border-style: solid; }
+.work-node--done .work-node__body { opacity: 0.7; filter: grayscale(1); }
+
+/* Merged: the dashboard's purple on the border and the badge, the content only a little quieter. */
+.work-node--merged,
+.work-node--merged.work-node--pr {
+  border-color: var(--wt-merged);
+}
+.work-node--merged .work-node__body { opacity: 0.85; filter: none; }
+.work-badge--merged {
+  --pds-badge-background: var(--wt-merged-bg);
+  --pds-badge-text: var(--wt-merged-text);
+  --pds-badge-border-color: var(--wt-merged);
 }
 
-.work-node--muted:not(.work-node--waits):not(.work-node--critical) { opacity: 0.75; }
-/* A draft is told apart by its dashed border and badge; it keeps the surface and is not see-through. */
-.work-node--draft,
-.work-node--draft.work-node--muted:not(.work-node--waits):not(.work-node--critical) {
-  border-style: dashed;
-  background: var(--pds-color-surface);
-  opacity: 1;
-}
+.work-node--muted:not(.work-node--waits):not(.work-node--critical) .work-node__body { opacity: 0.75; }
+/* A draft is told apart by its dashed border and badge only. */
+.work-node--draft { border-style: dashed; }
 
 .work-handle {
   inline-size: 8px;

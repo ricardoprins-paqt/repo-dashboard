@@ -511,3 +511,59 @@ test('the sidebar can be resized by its edge or the arrow keys, within limits, a
   await page.reload()
   expect(await width()).toBe(208)
 })
+
+test('every kind of node has an opaque background, the canvas never shows through', async ({ page }) => {
+  const pr = (id: string, partial: Record<string, unknown>) => ({ ...fixtureNode('pr:acme/api#3'), id: `pr:acme/api#${id}`, title: `PR ${id}`, links: [], ...partial })
+  const done = (what: string) => ({ at: '2026-11-25T10:00:00Z', what, note: null })
+  const answered = {
+    ...fixtureNode('pr:acme/api#3'), id: 'item:9@b', kind: 'item' as const, title: 'Which size?', draft: null, links: [], done: { at: '2026-11-25T10:00:00Z', what: 'Answered', note: 'Large' },
+    items: [{ id: 9, kind: 'decision' as const, title: 'Which size?', critical: false, created: '2026-11-20T08:00:00Z', waits: false, body: '', options: [], done: { at: '2026-11-25T10:00:00Z', text: 'Large' }, route: '/inbox#I-9' }],
+  }
+  const variants = [
+    pr('1', {}), // open
+    pr('2', { draft: true, muted: true }), // draft
+    pr('3', { draft: false }), // ready
+    pr('4', { done: done('Merged') }), // merged
+    pr('5', { done: done('Closed') }), // closed
+    answered,
+    pr('6', { muted: true }), // muted
+    pr('7', { critical: true, waitsForYou: true }), // critical
+    pr('8', { waitsForYou: true }), // waits for you
+    pr('9', { external: true }), // someone else's
+    { ...fixtureNode('repo:card:1:acme/api'), id: 'repo:b:acme/api' }, // repo lead
+  ]
+  const lead = { ...fixtureNode('repo:card:1:acme/app'), id: 'group:b:topic', kind: 'group' as const, title: 'A topic', status: 'topic' }
+  // Two leads, so that no parent has more leaves than the grid shows (a wider one folds the rest behind "Show more").
+  const lead2 = { ...lead, id: 'group:b:topic2', title: 'Another topic' }
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      source: 'database',
+      boards: [{ id: 'b', title: 'B', hint: '', prs: 10, waiting: 0, status: 'ready' }],
+      groups: [],
+      nodes: [lead, lead2, ...variants].map(n => ({ ...n, board: 'b' })),
+      edges: variants.map((v, i) => ({ id: `e-${v.id}`, source: i < 6 ? lead.id : lead2.id, target: v.id, kind: 'structure' })),
+    },
+  }))
+  await page.setViewportSize({ width: 2400, height: 1600 })
+  for (const mode of ['light', 'dark']) {
+    await page.goto('/work-tree')
+    await page.evaluate(m => document.documentElement.classList.toggle('dark', m === 'dark'), mode)
+    await page.locator('.vue-flow__controls-fitview').click()
+    for (const n of [lead, lead2, ...variants]) {
+      const el = page.getByTestId(`work-node-${n.id}`)
+      await expect(el).toBeVisible()
+      const style = await el.evaluate((e) => {
+        const c = getComputedStyle(e)
+        return { background: c.backgroundColor, opacity: c.opacity }
+      })
+      // Opaque: an rgb() colour (or one with alpha 1), and the node itself is never made see-through.
+      expect(style.background, `${n.id} in ${mode}`).not.toMatch(/rgba\(.*,\s*0(\.\d+)?\)|^transparent$/)
+      expect(style.opacity, `${n.id} in ${mode}`).toBe('1')
+    }
+    // A merged PR has the purple border and badge, a closed one stays grey.
+    const merged = page.getByTestId('work-node-pr:acme/api#4')
+    await expect(merged).toHaveClass(/work-node--merged/)
+    expect(await merged.evaluate(e => getComputedStyle(e).borderTopColor)).not.toBe(await page.getByTestId('work-node-pr:acme/api#5').evaluate(e => getComputedStyle(e).borderTopColor))
+  }
+})

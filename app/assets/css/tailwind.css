@@ -214,3 +214,16 @@
   outline-offset: 4px;
   transition: outline-color 0.6s ease-out;
 }
+
+/* Merged PRs on the work tree: the dashboard's own purple, defined once here (PDS has no such colour). The badge text on its
+   background has a contrast of about 8.5:1 in light and 9.4:1 in dark; the border is 6:1 or more against the node. */
+:root {
+  --wt-merged: oklch(0.52 0.19 300);
+  --wt-merged-bg: oklch(0.95 0.03 300);
+  --wt-merged-text: oklch(0.4 0.16 300);
+}
+:root.dark {
+  --wt-merged: oklch(0.72 0.14 300);
+  --wt-merged-bg: oklch(0.3 0.06 300);
+  --wt-merged-text: oklch(0.88 0.08 300);
+}

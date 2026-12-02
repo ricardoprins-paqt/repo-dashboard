@@ -44,9 +44,17 @@ test('filters on red and searches', async ({ page }) => {
 })
 
 test('explains a failed run, marked as AI', async ({ page }) => {
+  // The answer waits until the test has seen the waiting text: a fixed delay is a race on a busy machine.
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/ci/runs/*/explanation', async (route) => {
+    await gate
+    await route.fulfill({ json: ciExplanationFixture })
+  })
   await page.goto('/ci')
   await page.getByRole('button', { name: 'Why did this fail?' }).click()
   await expect(page.getByText(/Claude is reading the failing step's log/)).toBeVisible()
+  release()
   const panel = page.getByRole('region', { name: 'AI explanation of run 13' })
   await expect(panel).toContainText('AI explanation · check before acting')
   await expect(panel).toContainText('The new test runner no longer finds the setup file.')

@@ -86,6 +86,11 @@ export interface WorkNode {
   hideStamp: string
   /** Everything the node refers to: the item, the task, the PRs, the card's own links. */
   links: WorkLink[]
+  /** Why it is on the tree ("mine", "review for me", "follow-up of #261", ...) and whose turn it is; set from the work items. */
+  reason?: string | null
+  turn?: 'you' | 'other' | null
+  /** The AI proposed this item from text: Ricardo confirms or rejects it with one click. */
+  proposed?: boolean
   /** Opens in a new tab (a PR). */
   url: string | null
   /** Opens inside the dashboard (an item or a task on the inbox). */

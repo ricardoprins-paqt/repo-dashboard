@@ -21,6 +21,8 @@ const ROWS_SHOWN = 3
 const NuxtLink = resolveComponent('NuxtLink')
 const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
 const openItem = inject<(item: WorkNodeItem) => void>('workTreeOpenItem', () => {})
+/** Confirms (true) or rejects (false) an item the AI proposed. */
+const decide = inject<(node: WorkNode, confirmed: boolean) => void>('workTreeProposal', () => {})
 const hide = inject<(node: WorkNode) => void>('workTreeHide', () => {})
 const topics = inject<Ref<Array<{ id: string, title: string }>>>('workTreeTopics', ref([]))
 const attach = inject<(ref: string, topic: string) => void>('workTreeAttach', () => {})
@@ -182,6 +184,28 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         class="work-node__meta"
         :title="node.done.note ?? undefined"
       >{{ node.done.what }} on {{ doneDate(node.done.at) }}<template v-if="node.done.note"> · {{ node.done.note }}</template></span>
+      <span
+        v-if="node.reason || node.turn"
+        class="work-node__meta work-node__reason"
+        data-testid="work-node-reason"
+      >{{ node.reason }}<template v-if="node.reason && node.turn"> · </template><template v-if="node.turn">{{ node.turn === 'you' ? 'your turn' : "someone else's turn" }}</template></span>
+      <span
+        v-if="node.proposed"
+        class="work-node__proposal nodrag nowheel nopan"
+        role="group"
+        :aria-label="`Proposed by the AI: ${node.title}`"
+      >
+        <span class="work-node__meta">Proposed by the AI</span>
+        <PDSButton
+          size="sm"
+          @click="decide(node, true)"
+        >Confirm</PDSButton>
+        <PDSButton
+          size="sm"
+          appearance="outlined"
+          @click="decide(node, false)"
+        >Reject</PDSButton>
+      </span>
       <span
         v-if="node.subtitle || node.since"
         class="work-node__meta"
@@ -362,6 +386,9 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.work-node__reason { white-space: normal; }
+.work-node__proposal { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
 
 .work-node__links {
   display: flex;

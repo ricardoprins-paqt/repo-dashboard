@@ -4,7 +4,8 @@ import type { Edge, Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
-import type { WorkEdge, WorkNode, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
+import type { WorkEdge, WorkNode, WorkNodeItem, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
+import { waitingOf } from '#shared/utils/work-waiting'
 import { foldWideParents, layoutWorkTree, roundedPath } from '~/utils/work-tree-layout'
 import type { LayoutGroup, Size } from '~/utils/work-tree-layout'
 import '@vue-flow/core/dist/style.css'
@@ -106,7 +107,7 @@ const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b,
   const roots = inBoard.filter(n => !edgesIn.some(e => e.target === n.id)).map((n, j) => {
     const under = below(n.id)
     const things = under.filter(x => x.kind === 'pr' || x.kind === 'item')
-    return { id: `root:${b.id}|${n.id}`, label: n.title, slot: `s${i}-${j}`, count: things.length, waiting: n.items.length + things.filter(x => x.waitsForYou).length }
+    return { id: `root:${b.id}|${n.id}`, label: n.title, slot: `s${i}-${j}`, count: things.length, waiting: waitingOf([n, ...under]) }
   }).sort((x, y) => y.waiting - x.waiting || x.label.localeCompare(y.label))
   return { id: `board:${b.id}`, label: b.title, slot: `s${i}`, count: b.prs, waiting: b.waiting, status: b.status, ...(roots.length > 1 ? { children: roots } : {}) }
 }))
@@ -275,6 +276,13 @@ provide('workTreeAttach', async (ref: string, topic: string) => {
   if (ref.startsWith('I-')) group.items = [...(group.items ?? []), Number(ref.slice(2))]
   else group.prs = [...(group.prs ?? []), ref]
   await post('/api/work-tree/groups', { groups })
+})
+// The open item of a row: its text and the answer form show in a slideover, as on the inbox.
+const openedItem = ref<WorkNodeItem | null>(null)
+const itemOpen = ref(false)
+provide('workTreeOpenItem', (item: WorkNodeItem) => {
+  openedItem.value = item
+  itemOpen.value = true
 })
 provide('workTreeAnswer', async (id: number, answer: string) => {
   await post('/api/inbox', { action: 'answer', id, answer })
@@ -660,6 +668,7 @@ const LEGEND = [
                       v-if="e.waiting"
                       size="sm"
                       color="brand"
+                      :title="`${e.waiting} wait for you`"
                     >
                       {{ e.waiting }}<span class="sr-only"> wait for you</span>
                     </PDSBadge>
@@ -1016,6 +1025,20 @@ const LEGEND = [
         </section>
       </div>
     </main>
+    <ClientOnly>
+      <PDSSlideover
+        v-model:open="itemOpen"
+        data-testid="work-item-detail"
+      >
+        <template #header>
+          <span>{{ openedItem ? `I-${openedItem.id} ${openedItem.title}` : '' }}</span>
+        </template>
+        <WorkItemDetail
+          v-if="openedItem"
+          :item="openedItem"
+        />
+      </PDSSlideover>
+    </ClientOnly>
   </div>
 </template>
 

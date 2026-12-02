@@ -50,11 +50,12 @@ describe('items name their own place', () => {
   const boards = [board('prs', { shape: 'pr-graph', include: { repos: ['o/a'] } }), board('t', { shape: 'topics', include: { topics: ['charts'] } }), board('decisions', { shape: 'decisions' })]
   const topics = [topic('charts', { boards: ['t'] })]
 
-  it('shows an item about a PR as a row on that PR, waiting for Ricardo, and leaves it out of "Not tied"', () => {
+  it('shows a review item about a PR as the PR waiting for Ricardo with the item linked, not as a row, and leaves it out of "Not tied"', () => {
     const t = task(1, [{ id: 7, kind: 'review', status: 'open', title: 'Look at it', about: 'o/a#1', severity: 'critical' }])
     const { boards: built, untied } = build(boards, prs, { topics, tasks: [t] })
     const node = built[0]!.nodes.find(n => n.id === 'pr:o/a#1@prs')!
-    expect(node).toMatchObject({ waitsForYou: true, critical: true, items: [{ id: 7 }] })
+    expect(node).toMatchObject({ waitsForYou: true, critical: true, items: [] })
+    expect(node.links.some(l => l.label === 'I-7' && l.route === '/inbox#I-7')).toBe(true)
     expect(built[0]!.board.waiting).toBe(1)
     expect(untied.nodes.some(n => n.kind === 'item')).toBe(false)
   })
@@ -79,6 +80,37 @@ describe('items name their own place', () => {
     const node = built[0]!.nodes.find(n => n.id === 'pr:o/a#1@prs')!
     expect(node.items.map(i => i.id)).toEqual([10, 11, 12])
     expect(node.items[2]!.done).toMatchObject({ text: 'Yes' })
+  })
+})
+
+describe('items about a PR sit on the PR, not on its topic', () => {
+  const prs = [apiPr('o/app', 260), apiPr('o/app', 261), apiPr('o/app', 262)]
+  const boards = [board('m', { shape: 'chains', include: { topics: ['app'] } })]
+  const topics = [topic('app', { boards: ['m'], repos: ['o/app'] })]
+  const t = task(1, [
+    { id: 600, kind: 'review', status: 'open', title: 'Review draft app PR #260', topic: 'app' },
+    { id: 601, kind: 'decision', status: 'open', title: 'Which base for app PR #261?', topic: 'app' },
+    { id: 602, kind: 'question', status: 'open', title: 'Anchored', topic: 'app', anchors: [{ type: 'pr', url: 'https://github.com/o/app/pull/262' }] },
+    { id: 631, kind: 'decision', status: 'open', title: 'Delete the Docker images', topic: 'app' },
+  ])
+
+  it('finds the PR in the title (with the topic repos) or the anchors, folds a plain review, and keeps only the rest on the lead', () => {
+    const { boards: built } = build(boards, prs, { topics, tasks: [t] })
+    const nodes = built[0]!.nodes
+    const pr = (n: number) => nodes.find(x => x.id === `pr:o/app#${n}@m`)!
+    expect(pr(260)).toMatchObject({ waitsForYou: true, items: [] })
+    expect(pr(260).links.some(l => l.label === 'I-600')).toBe(true)
+    expect(pr(261).items.map(i => i.id)).toEqual([601])
+    expect(pr(262).items.map(i => i.id)).toEqual([602])
+    const lead = nodes.find(x => x.id === 'group:m:app')!
+    expect(lead.items.map(i => i.id)).toEqual([631])
+  })
+
+  it('counts a PR once and a lead row once: the lead, the board and the sidebar agree', () => {
+    const { boards: built } = build(boards, prs, { topics, tasks: [t] })
+    const lead = built[0]!.nodes.find(x => x.id === 'group:m:app')!
+    expect(lead.waiting).toBe(4)
+    expect(built[0]!.board.waiting).toBe(4)
   })
 })
 

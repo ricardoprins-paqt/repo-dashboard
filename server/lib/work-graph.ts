@@ -3,7 +3,8 @@ import type { WorkBoard, WorkEdge, WorkGroupDef, WorkNode, WorkPrInfo } from '..
 import type { BoardDef, Relation } from './work-boards.ts'
 import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, repoHitKey } from './work-boards.ts'
 import { UNTIED_BOARD } from './work-groups.ts'
-import { cardOf, taskPrKeys } from './work-tree.ts'
+import { waitingOf } from '../../shared/utils/work-waiting.ts'
+import { cardOf, prKey, taskPrKeys } from './work-tree.ts'
 
 /** The board as the status service keeps it (work-graph-api.md, section 5). */
 export interface ApiBoard {
@@ -82,12 +83,14 @@ const PR_KEY = /^[\w.-]+\/[\w.-]+#\d+$/
  * `about: topic:<id>`) or a PR (`about: org/repo#n`). `about` a task or another item follows that one (a task by its own `about`
  * or PR, an item by its own fields), one step.
  */
-export function itemPlace(item: InboxItem, byId: ReadonlyMap<number, InboxItem>, taskById: ReadonlyMap<number, InboxTask>): { topic?: string, pr?: string, board?: string } {
+export function itemPlace(item: InboxItem, byId: ReadonlyMap<number, InboxItem>, taskById: ReadonlyMap<number, InboxTask>, known?: PlaceContext): { topic?: string, pr?: string, board?: string } {
   const own = (i: InboxItem): { topic?: string, pr?: string, board?: string } => {
     const about = i.about ?? ''
+    const topic = i.topic || (about.startsWith('topic:') ? about.slice(6) : '')
+    const pr = PR_KEY.test(about) ? about : prOf(i, topic, known)
     return {
-      ...(i.topic ? { topic: i.topic } : about.startsWith('topic:') ? { topic: about.slice(6) } : {}),
-      ...(PR_KEY.test(about) ? { pr: about } : {}),
+      ...(topic ? { topic } : {}),
+      ...(pr ? { pr } : {}),
       ...(about.startsWith('board:') ? { board: about.slice(6) } : {}),
     }
   }
@@ -104,6 +107,25 @@ export function itemPlace(item: InboxItem, byId: ReadonlyMap<number, InboxItem>,
     return pr ? { pr } : {}
   }
   return {}
+}
+
+/** What `itemPlace` needs to find a PR the item only names in its anchors or title: the PRs that exist, and the repos of a topic. */
+export interface PlaceContext {
+  prs: ReadonlySet<string>
+  reposOf: (topic: string) => string[]
+}
+
+/** The PR an item is about when `about` does not say: its PR anchors, else "PR #260" or "repo#260" in the title (in the topic's repos). */
+function prOf(item: InboxItem, topic: string, known?: PlaceContext): string | undefined {
+  const anchored = (item.anchors ?? []).filter(a => a.type === 'pr').map(a => prKey(a.url)).find((k): k is string => k !== null && (!known || known.prs.has(k)))
+  if (anchored) return anchored
+  if (!known) return undefined
+  const named = /([\w.-]+\/[\w.-]+)#(\d+)/.exec(item.title)
+  if (named && known.prs.has(`${named[1]}#${named[2]}`)) return `${named[1]}#${named[2]}`
+  const number = /\b(?:PR|pull request)\s*#?(\d+)|(?:^|\s)#(\d+)\b/i.exec(item.title)
+  const n = number?.[1] ?? number?.[2]
+  if (!n) return undefined
+  return known.reposOf(topic).map(r => `${r}#${n}`).find(k => known.prs.has(k))
 }
 
 /** A topic of the status service as the group a board is built from. */
@@ -224,14 +246,20 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
   const items = new Map<number, InboxItem>(tasks.flatMap(t => (t.items ?? []).map(i => [i.id, i] as const)))
   // Items name their place themselves: a topic's rows and a PR's rows come from `topic` and `about`, besides what the topic lists.
   const taskById = new Map(tasks.map(t => [t.id, t]))
+  const placeContext: PlaceContext = { prs: new Set(prs.keys()), reposOf: id => topics.find(t => t.id === id)?.repos ?? [] }
   const prItems = new Map<string, InboxItem[]>()
   const topicItems = new Map<string, number[]>()
+  const onPr = new Set<number>()
   for (const item of items.values()) {
-    const place = itemPlace(item, items, taskById)
-    if (place.topic) topicItems.set(place.topic, [...(topicItems.get(place.topic) ?? []), item.id])
-    else if (place.pr) prItems.set(place.pr, [...(prItems.get(place.pr) ?? []), item])
+    const place = itemPlace(item, items, taskById, placeContext)
+    // An item about a PR sits on that PR's node; only the others sit on the topic.
+    if (place.pr && prs.has(place.pr)) {
+      onPr.add(item.id)
+      prItems.set(place.pr, [...(prItems.get(place.pr) ?? []), item])
+    }
+    else if (place.topic) topicItems.set(place.topic, [...(topicItems.get(place.topic) ?? []), item.id])
   }
-  const withItems = (t: WorkGroupDef): WorkGroupDef => ({ ...t, items: [...new Set([...(t.items ?? []), ...(topicItems.get(t.id) ?? [])])] })
+  const withItems = (t: WorkGroupDef): WorkGroupDef => ({ ...t, items: [...new Set([...(t.items ?? []), ...(topicItems.get(t.id) ?? [])])].filter(id => !onPr.has(id)) })
   const topicsWithItems = topics.map(withItems)
 
   const built: BuiltBoard[] = graph.boards.map((b) => {
@@ -279,7 +307,7 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
       createdBy: b.created_by,
       definition: b.definition as unknown as Record<string, unknown>,
       prs: things.length,
-      waiting: things.filter(n => n.waitsForYou).length,
+      waiting: waitingOf(nodes.filter(n => n.done === null)),
     }
     return { board, nodes, edges: result.edges, hiddenIds: result.hiddenIds ?? [] }
   })

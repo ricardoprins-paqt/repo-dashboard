@@ -1,5 +1,6 @@
 import type { WorkEdge, WorkEdgeKind, WorkNode, WorkPrInfo, WorkGroupDef, WorkLink } from '../../shared/types/work-tree.ts'
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
+import { waitingOf } from '../../shared/utils/work-waiting.ts'
 import { isBaseBranch, itemDone, itemRow, prKey, taskPrKeys, workRank } from './work-tree.ts'
 
 /** The PR boards Ricardo asked for: a graph of PRs that answers one question. */
@@ -129,12 +130,16 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
       merge: mergeState(info),
       done: info.state === 'OPEN' ? null : { at: info.doneAt ?? '', what: info.state === 'MERGED' ? 'Merged' : 'Closed', note: info.state === 'MERGED' && info.mergedBy ? `by ${info.mergedBy}` : null },
       // His own PR waits for him when changes are requested; a colleague's when his review is asked.
-      items: rows.map(itemRow),
+      // A plain review item is not a row: the node already says it waits for him, and the card links the item.
+      items: rows.filter(i => i.kind !== 'review').map(itemRow),
       critical: waitingRows.some(i => i.severity === 'critical'),
       waitsForYou: info.state !== 'OPEN' ? false : waitingRows.length > 0 || (mine ? changes : info.reviewRequested),
       hideStamp: `${info.state}|${info.isDraft}|${info.reviewRequested}|${info.reviewDecision ?? ''}`,
       url: info.url,
-      links: [{ label: `${shortRepo(info.repo)} #${info.number}`, url: info.url, route: null }],
+      links: [
+        { label: `${shortRepo(info.repo)} #${info.number}`, url: info.url, route: null },
+        ...waitingRows.filter(i => i.kind === 'review').map((i): WorkLink => ({ label: `I-${i.id}`, url: null, route: `/inbox#I-${i.id}` })),
+      ],
     }))
     return id
   }
@@ -244,7 +249,7 @@ export function buildPrBoard(def: BoardDef, keys: string[], input: BoardInput): 
     }
     for (const x of under) walk(x)
     n.prs = [...all].filter(x => x.kind === 'pr').length
-    n.waiting = n.items.length + [...all].filter(x => x.waitsForYou).length
+    n.waiting = waitingOf([n, ...all])
   }
 
   return { nodes: [...nodes.values()].sort((a, b) => Number(a.kind === 'pr') - Number(b.kind === 'pr')), edges: [...edges.values()], hiddenIds }

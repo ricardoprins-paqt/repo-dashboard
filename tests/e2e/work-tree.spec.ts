@@ -28,10 +28,11 @@ test('shows the tree: repos under the card, PRs in order, what waits for Ricardo
 
   // Items are rows on the PR they are about, tasks are lines on it; neither is a node.
   const stacked = page.getByTestId('work-node-pr:acme/app#2')
-  await expect(stacked).toContainText('Decision: Which widget size?')
+  await expect(stacked).toContainText('Decision')
+  await expect(stacked).toContainText('Which widget size?')
   await expect(stacked).toContainText('Waits for you')
   await expect(stacked).toContainText('Session 4 · working')
-  await expect(page.getByTestId('work-node-pr:acme/app#1')).toContainText('Critical Review: Review the base widgets')
+  await expect(page.getByTestId('work-node-pr:acme/app#1')).toContainText('Review the base widgets')
   await expect(page.getByTestId('work-node-pr:acme/api#3')).not.toContainText('Waits for you')
 
   // The edges: card to repo to PR, the stacked PR under the PR it builds on, and the wait for a PR in another repo.
@@ -51,9 +52,9 @@ test('opens a PR on GitHub and an item on the inbox', async ({ page }) => {
   // The title is the first link of a node.
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/app/pull/2')
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link').first()).toHaveAttribute('target', '_blank')
-  // An item is a row; opened, it links to the inbox.
+  // An item is a compact row; a click opens it in the slideover, which links to the inbox.
   await page.getByTestId('work-node-pr:acme/app#2').getByRole('button', { name: /Which widget size/ }).dispatchEvent('click')
-  await expect(page.getByTestId('work-node-pr:acme/app#2').getByRole('link', { name: 'Open I-10' })).toHaveAttribute('href', '/inbox#I-10')
+  await expect(page.getByTestId('work-item-detail').getByRole('link', { name: 'Open I-10' })).toHaveAttribute('href', '/inbox#I-10')
 })
 
 test('keeps the zoom and position when the data changes', async ({ page }) => {
@@ -154,7 +155,7 @@ test('the links in a node can be clicked', async ({ page }) => {
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
   await page.getByTestId('work-node-pr:acme/app#1').getByRole('button', { name: /Review the base widgets/ }).dispatchEvent('click')
-  await page.getByTestId('work-node-pr:acme/app#1').getByRole('link', { name: 'Open I-11' }).click()
+  await page.getByTestId('work-item-detail').getByRole('link', { name: 'Open I-11' }).click()
   await expect(page).toHaveURL(/\/inbox#I-11$/)
 })
 

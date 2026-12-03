@@ -20,6 +20,7 @@ const PAGES = [
   { to: '/focus', label: 'Focus' },
   { to: '/inbox', label: 'Inbox' },
   { to: '/work-tree', label: 'Work tree' },
+  { to: '/work-lab', label: 'Lab work' },
   { to: '/summary', label: 'Summary' },
   { to: '/', label: 'Repositories' },
   { to: '/ci', label: 'CI' },

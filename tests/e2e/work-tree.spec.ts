@@ -603,3 +603,20 @@ test('shows why a node is on the tree and whose turn it is, and confirm or rejec
   await page.getByTestId('work-node-pr:acme/api#4').getByRole('button', { name: 'Not for me' }).click()
   await expect.poll(() => posts.at(-1)).toMatch(/^\/api\/work-items\/W-4\/hide/)
 })
+
+test('the Lab page shows the lab work items, the work tree leaves them out', async ({ page }) => {
+  const areas: string[] = []
+  await page.route('**/api/work-tree**', (route) => {
+    areas.push(new URL(route.request().url()).searchParams.get('area') ?? '')
+    return route.fulfill({ json: workTreeFixture })
+  })
+
+  await page.goto('/work-tree')
+  await expect(page.getByTestId('work-tree-summary')).toBeVisible()
+  await page.getByRole('link', { name: 'Lab work' }).click()
+  await expect(page).toHaveURL(/\/work-lab$/)
+  await expect(page.getByRole('heading', { name: 'Lab work', level: 1 }).first()).toBeAttached()
+  await expect(page.getByTestId('work-tree-summary')).toBeVisible()
+  expect(areas[0]).toBe('main')
+  expect(areas.at(-1)).toBe('lab')
+})

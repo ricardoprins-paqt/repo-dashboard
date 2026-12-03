@@ -9,17 +9,19 @@ import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } 
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
 import { buildBoardsFromGraph, toGroup } from '../lib/work-graph'
-import { applyWorkItems, pruneDoneThreads } from '../lib/work-items'
+import { applyWorkItems, dropEmptyGroups, dropOtherArea, pruneDoneThreads } from '../lib/work-items'
 import type { WorkItem } from '../lib/work-items'
 import type { ApiBoard, ApiPr, ApiRelation, ApiTopic } from '../lib/work-graph'
 
 /**
- * `GET /api/work-tree` (`?scope=all` for every open task, default `active`): Ricardo's open work as a graph of cards, tasks, PRs
+ * `GET /api/work-tree` (`?scope=all` for every open task, default `active`; `?area=lab|main`, default `main`): Ricardo's open work as a graph of cards, tasks, PRs
  * and the items that wait for him, from the status service and GitHub. A child waits for its parent. What he hid ("Not for me")
  * stays out while it is unchanged, and the followed repos decide which colleague PRs of other organisations show.
  */
 export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
   const scope: WorkScope = getQuery(event).scope === 'all' ? 'all' : 'active'
+  // `?area=lab` is the Lab page (only lab work items), the default `main` is every other page (no lab items).
+  const area = getQuery(event).area === 'lab' ? 'lab' : 'main'
   const generatedAt = new Date().toISOString()
   const settings = readSettings()
   try {
@@ -42,12 +44,22 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
       const built = buildBoardsFromGraph({ graph: { boards: boardsRes.boards, topics: topicsRes.topics, relations: relationsRes.relations, prs: prsRes.prs, me: boardsRes.me }, tasks, hidden: hiddenStamps })
       // The work items of the status service decide what is on the tree, when it has them (an older service has none).
       const [wanted, proposed] = await Promise.all([
-        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items`, { timeout: 15000 }),
-        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?proposed=1`, { timeout: 15000 }).catch(() => ({ items: [] as WorkItem[] })),
+        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?area=${area}`, { timeout: 15000 }),
+        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?proposed=1&area=${area}`, { timeout: 15000 }).catch(() => ({ items: [] as WorkItem[] })),
       ]).catch(() => null) ?? [null, null]
-      if (wanted) applyWorkItems([...built.boards, built.untied], built.untied, [...wanted.items, ...(proposed?.items ?? []).filter(p => !wanted.items.some(w => w.id === p.id))])
+      if (wanted) {
+        applyWorkItems([...built.boards, built.untied], built.untied, [...wanted.items, ...(proposed?.items ?? []).filter(p => !wanted.items.some(w => w.id === p.id))])
+        // The inbox items of the other area (lab or not) are on the other page.
+        const other = await $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?area=${area === 'lab' ? 'main' : 'lab'}`, { timeout: 15000 }).catch(() => null)
+        if (other) dropOtherArea([...built.boards, built.untied], other.items, area === 'lab')
+      }
       // A thread that is completely done (merged PR, its questions answered) has nothing left to act on: it is not shown.
       for (const b of [...built.boards, built.untied]) pruneDoneThreads(b)
+      // The Lab page holds lab work items only: a project or repo with nothing of them under it, and a board without any, is left out.
+      if (area === 'lab') {
+        for (const b of [...built.boards, built.untied]) dropEmptyGroups(b)
+        built.boards = built.boards.filter(b => b.nodes.some(n => n.kind === 'pr' || n.kind === 'item'))
+      }
       // A card board without a PR is not worth a place in the list.
       const all = [...built.boards.filter(b => b.board.prs > 0 || b.board.status !== 'ready' || b.board.pinned || b.board.createdBy !== 'seed'), ...(built.untied.nodes.length ? [built.untied] : [])]
       const hiddenIds = all.flatMap(b => b.hiddenIds)

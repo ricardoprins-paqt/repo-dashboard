@@ -13,7 +13,10 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 
-useHead({ title: 'Work tree · Repo Dashboard' })
+// `/work-lab` (pages/work-lab.vue) renders this page for the lab work items; `/work-tree` shows everything else.
+const area = useRoute().path.startsWith('/work-lab') ? 'lab' : 'main'
+const pageTitle = area === 'lab' ? 'Lab work' : 'Work tree'
+useHead({ title: `${pageTitle} · Repo Dashboard` })
 
 /**
  * Everything Ricardo works on right now as a tree: his focus cards, their tasks, the PRs and the items that wait for him. A child
@@ -23,7 +26,7 @@ useHead({ title: 'Work tree · Repo Dashboard' })
 const POLL_MS = 45_000
 
 const scope = ref<WorkScope>('active')
-const { data, refresh, status } = await useFetch<WorkTreeResponse>('/api/work-tree', { query: { scope }, lazy: true, server: false })
+const { data, refresh, status } = await useFetch<WorkTreeResponse>('/api/work-tree', { query: { scope, area }, lazy: true, server: false })
 
 const graph = computed(() => data.value ?? { available: true, nodes: [], edges: [], scope: scope.value, hiddenWaiting: 0, followedRepos: [], hidden: [], generatedAt: '' } as unknown as WorkTreeResponse)
 const waiting = computed(() => graph.value.nodes.filter(n => n.waitsForYou).length)
@@ -64,7 +67,7 @@ const EDGE_TEXT: Record<WorkEdge['kind'], string> = {
 }
 
 // One view per card (and "Not on a card"): only that card's tree is drawn, so it fits at a readable size. "All" shows everything.
-const VIEW_KEY = 'repo-dashboard:work-tree-view'
+const VIEW_KEY = `repo-dashboard:work-tree-view${area === 'lab' ? '-lab' : ''}`
 const remembered = ref<string | null>(null)
 const chosen = ref<string | null>(null)
 onMounted(() => {
@@ -114,7 +117,7 @@ const boardTree = computed<TreeEntry[]>(() => (graph.value.boards ?? []).map((b,
 const CHANGES_ID = 'view:changes'
 
 // The width of the sidebar: dragged by its edge, kept between a minimum and a maximum, and remembered in this browser.
-const SIDEBAR_KEY = 'repo-dashboard:work-tree-sidebar'
+const SIDEBAR_KEY = `repo-dashboard:work-tree-sidebar${area === 'lab' ? '-lab' : ''}`
 const SIDEBAR_MIN = 192
 const SIDEBAR_MAX = 512
 const sidebarWidth = ref(256)
@@ -166,7 +169,7 @@ const view = computed(() => {
   if (wanted?.startsWith('root:') && treeEntries.value.some(e => e.id === wanted)) return wanted
   return views.value.find(v => v.id === wanted)?.id ?? views.value[0]?.id ?? 'all'
 })
-const EXPANDED_KEY = 'repo-dashboard:work-tree-expanded'
+const EXPANDED_KEY = `repo-dashboard:work-tree-expanded${area === 'lab' ? '-lab' : ''}`
 const expandedKeys = ref<string[] | null>(null)
 onMounted(() => {
   try {
@@ -504,7 +507,7 @@ const LEGEND = [
 <template>
   <div class="flex h-dvh w-full min-w-0 flex-col overflow-hidden">
     <AppHeader
-      title="Work tree"
+      :title="pageTitle"
       :items="menuItems"
       @select="onMenu"
     />
@@ -513,7 +516,7 @@ const LEGEND = [
       class="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <h1 class="sr-only">
-        Work tree
+        {{ pageTitle }}
       </h1>
 
       <!-- One calm line: which work, how much waits for him, refresh. Followed repos and Hidden are in the menu of the header. -->

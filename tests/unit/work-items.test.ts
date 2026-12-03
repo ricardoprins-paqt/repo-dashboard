@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkEdge, WorkNode } from '../../shared/types/work-tree'
 import { base } from '../../server/lib/work-boards'
-import { applyWorkItems, pruneDoneThreads } from '../../server/lib/work-items'
+import { applyWorkItems, dropOtherArea, pruneDoneThreads } from '../../server/lib/work-items'
 import type { WorkItem } from '../../server/lib/work-items'
 
 const item = (partial: Partial<WorkItem> & Pick<WorkItem, 'id' | 'type'>): WorkItem => ({
@@ -106,5 +106,26 @@ describe('threads that are completely done', () => {
     pruneDoneThreads(b)
     expect(b.nodes.map(n => n.id).sort()).toEqual([lead.id, openQuestion.id, openRoot.id].sort())
     expect(b.edges.map(e => e.id).sort()).toEqual([edge(lead.id, openRoot.id).id, edge(openRoot.id, openQuestion.id).id].sort())
+  })
+})
+
+describe('the lab and the other pages', () => {
+  const inbox = (n: number) => base({ id: `item:${n}@b`, board: 'b', kind: 'item', title: `I-${n}` })
+  const setup = () => {
+    const lead = base({ id: 'group:b:x', board: 'b', kind: 'group', title: 'x', links: [{ label: 'Plan', url: 'https://example.com/plan', route: null }] })
+    const nodes = [lead, inbox(1), inbox(2)]
+    return { nodes, edges: [edge(lead.id, 'item:1@b'), edge(lead.id, 'item:2@b')], board: { prs: 0, waiting: 0 } }
+  }
+
+  it('drops an inbox item that a work item of the other area is about', () => {
+    const b = setup()
+    dropOtherArea([b], [item({ id: 'W-1', type: 'decision', subject: 'I-1' })])
+    expect(b.nodes.map(n => n.id)).toEqual(['group:b:x', 'item:2@b'])
+  })
+
+  it('drops every inbox item without a work item on the Lab page', () => {
+    const b = setup()
+    dropOtherArea([b], [], true)
+    expect(b.nodes.map(n => n.kind)).not.toContain('item')
   })
 })

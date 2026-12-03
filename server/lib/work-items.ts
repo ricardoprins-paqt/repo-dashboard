@@ -187,6 +187,31 @@ function itemNode(id: string, board: string | null, i: WorkItem): WorkNode {
   return n
 }
 
+/**
+ * The Lab page and the other pages split the work items by `area`. An inbox item that is only a node of the board (no work
+ * item of this area matched it) goes when a work item of the other area is about it: it belongs to the other page. On the
+ * Lab page (`labOnly`) every such inbox item goes: only lab work items belong there.
+ */
+export function dropOtherArea(boards: Board[], otherArea: WorkItem[], labOnly = false): void {
+  const subjects = new Set(otherArea.filter(i => i.state === 'open' && i.subject).map(i => i.subject!))
+  for (const b of boards) {
+    const gone = new Set(b.nodes.filter((n) => {
+      const inbox = n.kind === 'item' ? /^item:(\d+)@/.exec(n.id) : null
+      return inbox !== null && !n.workItem && (labOnly || subjects.has(`I-${inbox[1]}`))
+    }).map(n => n.id))
+    if (gone.size) removeNodes(b, gone)
+  }
+}
+
+/** Takes out every project and repo node that has nothing under it (the Lab page shows only what its lab items hang on). */
+export function dropEmptyGroups(b: Board): void {
+  const empty = new Set(b.nodes.filter(n => (n.kind === 'group' || n.kind === 'repo') && !b.edges.some(e => e.source === n.id)).map(n => n.id))
+  if (!empty.size) return
+  b.nodes = b.nodes.filter(n => !empty.has(n.id))
+  b.edges = b.edges.filter(e => !empty.has(e.target))
+  dropEmptyGroups(b)
+}
+
 /** Takes nodes out; what hung under a PR that goes hangs on its parent, as with "Not for me". */
 function removeNodes(b: Board, gone: Set<string>) {
   for (const id of gone) {

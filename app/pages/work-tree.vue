@@ -774,6 +774,10 @@ const LEGEND = [
               waits for you
             </li>
             <li class="flex items-center gap-1.5">
+              <span class="inline-block size-3 shrink-0 rounded-sm border-2 border-dashed border-border-strong" />
+              dashed border = draft
+            </li>
+            <li class="flex items-center gap-1.5">
               <span class="inline-block size-3 shrink-0 rounded-sm border-2 border-danger" />
               critical
             </li>
@@ -1041,6 +1045,8 @@ const LEGEND = [
                 </template>
                 <Background :gap="24" />
                 <MiniMap
+                  :width="140"
+                  :height="90"
                   pannable
                   zoomable
                   :node-color="miniMapColor"
@@ -1127,6 +1133,10 @@ const LEGEND = [
   background: var(--pds-color-surface);
   border: 1px solid var(--pds-color-border);
   border-radius: 0.375rem;
+}
+/* On a low window the minimap would sit on top of the cards: leave it out there. */
+@media (max-height: 760px) {
+  .work-flow .vue-flow__minimap { display: none; }
 }
 .work-flow .vue-flow__minimap-mask { fill: color-mix(in oklab, var(--pds-color-background) 70%, transparent); }
 .work-flow .vue-flow__controls { box-shadow: none; border: 1px solid var(--pds-color-border); border-radius: 0.375rem; overflow: hidden; }

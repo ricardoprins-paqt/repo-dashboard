@@ -498,17 +498,22 @@ test('a board whose AI job failed says why and runs the job again', async ({ pag
 test('PR cards show only the number of approvals, and no draft, ready or merge-state badges', async ({ page }) => {
   const ready = { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#3', merge: { approvals: 2, openComments: 0, ready: true, blocker: null } }
   const blocked = { ...fixtureNode('pr:acme/app#2'), merge: { approvals: 1, openComments: 3, ready: false, blocker: 'conflicts' } }
-  await page.route('**/api/work-tree**', route => route.fulfill({ json: { ...workTreeFixture, nodes: workTreeFixture.nodes.map(n => (n.id === ready.id ? ready : n.id === blocked.id ? blocked : n)) } }))
+  await page.route('**/api/work-tree**', route => route.fulfill({ json: { ...workTreeFixture, nodes: workTreeFixture.nodes.map(n => (n.id === ready.id ? ready : n.id === blocked.id ? blocked : n.id === 'pr:acme/app#1' ? { ...n, merge: { approvals: 0, openComments: 0, ready: false, blocker: 'draft' } } : n)) } }))
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
   const a = page.getByTestId('work-node-pr:acme/api#3').getByTestId('work-node-merge')
   await expect(a).toContainText('✓ 2')
+  // No approvals yet: the count still shows.
+  await expect(page.getByTestId('work-node-pr:acme/app#1').getByTestId('work-node-merge')).toContainText('✓ 0')
   await expect(a).not.toContainText('Ready to merge')
   const b = page.getByTestId('work-node-pr:acme/app#2').getByTestId('work-node-merge')
   await expect(b).toHaveText(/^\s*✓ 1\s*approvals\s*$/)
   await expect(page.getByTestId('work-node-pr:acme/app#2').getByText('Ready', { exact: true })).toHaveCount(0)
-  // The footer names repo and author; the number is in the link.
-  await expect(page.getByTestId('work-node-pr:acme/app#2')).not.toContainText('app #2 · ricardo')
+  // The footer names the author only; repo and number are in the link below it.
+  const card = page.getByTestId('work-node-pr:acme/app#2')
+  await expect(card).not.toContainText('app #2 · ricardo')
+  await expect(card.getByText('ricardo ·')).toBeVisible()
+  await expect(card.getByText('app #2', { exact: false })).toHaveCount(1)
 })
 
 test('the sidebar can be resized by its edge or the arrow keys, within limits, and the width is remembered', async ({ page }) => {

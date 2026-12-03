@@ -61,8 +61,8 @@ const cardCounts = computed(() => {
 })
 /** A merged PR: purple (the dashboard's own colour, app/assets/css/tailwind.css); a closed one stays grey. */
 const merged = computed(() => node.value.kind === 'pr' && node.value.done?.what === 'Merged')
-/** The footer of a PR names its repo and author; the number is in the link below it. */
-const subtitle = computed(() => (node.value.kind === 'pr' ? node.value.subtitle?.replace(/ #\d+/, '') : node.value.subtitle) ?? '')
+/** The footer of a PR names its author only: repo and number are in the link below it, and nothing is said twice. */
+const subtitle = computed(() => (node.value.kind === 'pr' ? node.value.subtitle?.replace(/^\S+ #\d+( · )?/, '') : node.value.subtitle) ?? '')
 const doneDate = (at: string) => (at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'an unknown day')
 const reviewLabel = computed(() => ({ APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review needed' } as Record<string, string>)[node.value.review ?? ''] ?? '')
 const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')

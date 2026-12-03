@@ -41,10 +41,10 @@ const PR_TYPES = new Set<WorkItemType>(['my-pr', 'review-requested', 'unresolved
 const PR_KEY = /^[\w.-]+\/[\w.-]+#\d+$/
 
 /**
- * The PR whose node carries the item: the PR itself for the PR types, and for a plain review of an inbox item the PR it is about (a
- * plain review is not a node of its own: the PR shows it waits, as for the other review items).
+ * The PR whose node carries the item: only for the PR types. Items from the inbox (review, decision, question, conflict) are nodes of
+ * their own under their PR, with their own title: folded into the PR card, a follow-up would only show as a reason on it.
  */
-const prOfItem = (i: WorkItem): string | null => (PR_TYPES.has(i.type) ? i.subject : i.type === 'review' && i.parent?.kind === 'pr' ? i.parent.key : null)
+const prOfItem = (i: WorkItem): string | null => (PR_TYPES.has(i.type) ? i.subject : null)
 
 interface Board {
   nodes: WorkNode[]
@@ -64,9 +64,12 @@ export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[])
   const open = items.filter(i => i.state === 'open' && !i.hidden)
   const real = open.filter(i => !i.proposed)
   const byPr = new Map<string, WorkItem[]>()
+  // A PR with an item of its own under it stays on the tree, even when no PR-type item is about the PR itself.
+  const hasChildItems = new Set<string>()
   for (const i of real) {
     const key = prOfItem(i)
     if (key) byPr.set(key, [...(byPr.get(key) ?? []), i])
+    else if (i.parent?.kind === 'pr') hasChildItems.add(i.parent.key)
   }
 
   for (const b of boards) {
@@ -77,7 +80,7 @@ export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[])
       if (!key || n.done) continue
       const mine = byPr.get(key) ?? []
       if (!mine.length) {
-        gone.add(n.id)
+        if (!hasChildItems.has(key)) gone.add(n.id)
         continue
       }
       const you = mine.some(i => i.turn === 'you')

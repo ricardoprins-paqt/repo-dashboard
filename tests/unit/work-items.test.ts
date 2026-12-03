@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkEdge, WorkNode } from '../../shared/types/work-tree'
-import { base } from '../../server/lib/work-boards'
+import { base, tiedPrKeys } from '../../server/lib/work-boards'
 import { applyWorkItems, dropOtherArea, pruneDoneThreads } from '../../server/lib/work-items'
 import type { WorkItem } from '../../server/lib/work-items'
 
@@ -66,14 +66,18 @@ describe('work items on the work tree', () => {
     expect(b.edges.some(e => e.source === 'pr:paqtdesign/paqt-ds-blocks#70@b' && e.target === 'witem:W-7@b')).toBe(true)
   })
 
-  it('folds a plain review of an inbox item into its PR, and keeps a conflict as a node', () => {
+  it('shows a follow-up review and a conflict as nodes of their own under their PR, with their titles', () => {
     const b = board()
     applyWorkItems([b], board(), [
-      item({ id: 'W-9', type: 'review', subject: 'I-600', reason: 'Session 3 asks you to check it', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
+      item({ id: 'W-9', type: 'review', subject: 'I-971', title: '#324 table fixes done: please look at the new stories', reason: 'Session 13 asks you to check (27 Nov)', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
       item({ id: 'W-10', type: 'conflict', subject: 'I-601', title: 'Conflict', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
     ])
-    expect(b.nodes.find(n => n.id === 'pr:paqtdesign/paqt-ds#341@b')).toMatchObject({ reason: 'Session 3 asks you to check it', workItem: 'W-9' })
-    expect(b.nodes.some(n => n.id === 'witem:W-9@b')).toBe(false)
+    // The PR stays on the tree for its follow-ups, but its card does not carry their reason.
+    const pr = b.nodes.find(n => n.id === 'pr:paqtdesign/paqt-ds#341@b')
+    expect(pr).toBeDefined()
+    expect(pr?.workItem).toBeUndefined()
+    expect(b.nodes.find(n => n.id === 'witem:W-9@b')).toMatchObject({ title: '#324 table fixes done: please look at the new stories', reason: 'Session 13 asks you to check (27 Nov)' })
+    expect(b.edges.some(e => e.source === 'pr:paqtdesign/paqt-ds#341@b' && e.target === 'witem:W-9@b')).toBe(true)
     expect(b.nodes.some(n => n.id === 'witem:W-10@b')).toBe(true)
   })
 
@@ -127,5 +131,14 @@ describe('the lab and the other pages', () => {
     const b = setup()
     dropOtherArea([b], [], true)
     expect(b.nodes.map(n => n.kind)).not.toContain('item')
+  })
+})
+
+describe('PRs on no board', () => {
+  it('counts a PR as tied whatever its state or place', () => {
+    const open = base({ id: 'pr:a/b#1@x', board: 'x', kind: 'pr', title: 'open' })
+    const done = base({ id: 'pr:a/b#2@y', board: 'y', kind: 'pr', title: 'merged', done: { at: '2026-12-01T10:00:00Z', what: 'Merged', note: null } })
+    const lead = base({ id: 'group:x:g', board: 'x', kind: 'group', title: 'g' })
+    expect([...tiedPrKeys([open, done, lead])]).toEqual(['a/b#1', 'a/b#2'])
   })
 })

@@ -22,6 +22,15 @@ const ROWS_SHOWN = 3
 const NuxtLink = resolveComponent('NuxtLink')
 const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
 const openItem = inject<(item: WorkNodeItem) => void>('workTreeOpenItem', () => {})
+// A link to an inbox item (`/inbox#I-12`) opens the item in a slideover here, instead of leaving the tree.
+const openInboxItem = inject<(id: number) => void>('workTreeOpenInboxItem', () => {})
+function inboxLink(route: string | null) {
+  return itemFromHash(route?.replace(/^\/inbox/, '') ?? null)
+}
+function followRoute(route: string | null) {
+  const id = inboxLink(route)
+  if (id !== null) openInboxItem(id)
+}
 /** Confirms (true) or rejects (false) an item the AI proposed. */
 const decide = inject<(node: WorkNode, confirmed: boolean) => void>('workTreeProposal', () => {})
 const add = inject<(node: WorkNode) => void>('workTreeAdd', () => {})
@@ -138,6 +147,14 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       >
         {{ node.title }}
       </button>
+      <a
+        v-else-if="titleLink.url === null && inboxLink(titleLink.route) !== null"
+        :href="titleLink.route ?? undefined"
+        class="work-node__title work-node__title--link nodrag nowheel nopan"
+        @click.prevent="followRoute(titleLink.route)"
+      >
+        {{ node.title }}
+      </a>
       <component
         :is="titleLink.url !== null ? 'a' : NuxtLink"
         v-else-if="hasTitleLink"
@@ -315,6 +332,12 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
             class="work-link"
             :title="`${l.label} (opens in a new tab)`"
           >{{ l.label }}<span aria-hidden="true"> ↗</span></a>
+          <a
+            v-else-if="l.route && inboxLink(l.route) !== null"
+            :href="l.route"
+            class="work-link nodrag nowheel nopan"
+            @click.prevent="followRoute(l.route)"
+          >{{ l.label }}</a>
           <NuxtLink
             v-else-if="l.route"
             :to="l.route"

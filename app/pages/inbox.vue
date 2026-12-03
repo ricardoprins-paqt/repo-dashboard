@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TableColumn, TableRow } from '@paqtdesign/core/components/table'
-import type { InboxItem, InboxOverview, InboxTask, ItemKind, TaskStatus } from '#shared/types/inbox'
+import type { InboxOverview, InboxTask, ItemKind, TaskStatus } from '#shared/types/inbox'
 import type { InboxGroup } from '#shared/types/inbox-groups'
 
 useHead({ title: 'Inbox · Repo Dashboard' })
@@ -38,32 +38,11 @@ async function checkNow() {
   }
 }
 
-const busy = ref(false)
-const actionError = ref<string | null>(null)
-async function act(body: Record<string, unknown>) {
-  busy.value = true
-  actionError.value = null
-  try {
-    await $fetch('/api/inbox', { method: 'POST', body, headers: { 'X-LSS-Action': '1' } })
-    await refresh()
-  }
-  catch (e) {
-    actionError.value = (e as Error).message
-  }
-  finally {
-    busy.value = false
-  }
-}
-const tomorrow = () => {
-  const d = new Date()
-  d.setDate(d.getDate() + 1)
-  d.setHours(8, 0, 0, 0)
-  return d.toISOString().replace(/\.\d+Z$/, 'Z')
-}
+const { busy, actionError, act } = useInboxActions(() => refresh())
 
 const tasks = computed(() => data.value?.tasks ?? [])
 // Items held in a chat (held_since) are not shown anywhere; the status service already leaves them out of needs_you.
-const allNeedsYou = computed(() => tasks.value.flatMap(task => task.items.map(item => ({ item, task }))).filter(({ item }) => item.needs_you && !item.held_since))
+const allNeedsYou = computed(() => needsYouEntries(tasks.value))
 
 // Sessions that asked something in their chat that Ricardo hasn't answered there yet: one quiet line, no cards.
 const waitingInChat = computed(() => data.value?.waitingInChat ?? [])
@@ -124,10 +103,6 @@ const detailOpen = ref(false)
 function openItem(id: number) {
   selected.value = allNeedsYou.value.find(e => e.item.id === id) ?? null
   detailOpen.value = selected.value !== null
-}
-async function answerSelected(item: InboxItem, answer: string, backlog: boolean) {
-  await act({ action: 'answer', id: item.id, answer, backlog })
-  if (!actionError.value) detailOpen.value = false
 }
 
 // Links to a card (/inbox#I-374, from item text, handoffs, other pages): after the data is there, scroll it into view below
@@ -430,22 +405,13 @@ function sessionTitle(s: SessionTile) {
         </section>
       </section>
 
-      <PDSSlideover
+      <InboxItemSlideover
         v-model:open="detailOpen"
-        data-testid="inbox-detail"
-      >
-        <InboxItemCard
-          v-if="selected"
-          :item="selected.item"
-          :task="selected.task"
-          :busy="busy"
-          :can-backlog="canBacklog(selected.task)"
-          :card-title="cardTitle(selected.item.card_id)"
-          @answer="(answer: string, backlog: boolean) => answerSelected(selected!.item, answer, backlog)"
-          @close="act({ action: 'close', id: selected.item.id }).then(() => (detailOpen = false))"
-          @snooze="act({ action: 'snooze', id: selected.item.id, until: tomorrow() }).then(() => (detailOpen = false))"
-        />
-      </PDSSlideover>
+        :entry="selected"
+        :can-backlog="selected ? canBacklog(selected.task) : false"
+        :card-title="selected ? cardTitle(selected.item.card_id) : null"
+        @changed="refresh()"
+      />
 
       <section
         aria-labelledby="tasks-heading"

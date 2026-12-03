@@ -22,6 +22,11 @@ const KIND_RANK: Record<ItemKind, number> = { decision: 0, question: 0, conflict
 
 export interface InboxEntry { item: InboxItem, task: InboxTask }
 
+/** Every item that waits for Ricardo; one held in a chat (`held_since`) is not on it, the session waits there. */
+export function needsYouEntries(tasks: InboxTask[]): InboxEntry[] {
+  return tasks.flatMap(task => task.items.map(item => ({ item, task }))).filter(({ item }) => item.needs_you && !item.held_since)
+}
+
 /** The items that need Ricardo, limited to the kinds he has switched on, in the chosen order. */
 export function needsYouList(entries: InboxEntry[], kinds: ReadonlySet<ItemKind>, sort: InboxSort): InboxEntry[] {
   const byDate = (a: InboxEntry, b: InboxEntry) => a.item.created.localeCompare(b.item.created) || a.item.id - b.item.id

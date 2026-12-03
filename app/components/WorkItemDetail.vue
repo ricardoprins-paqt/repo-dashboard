@@ -9,6 +9,8 @@ const props = defineProps<{
   item: WorkNodeItem
 }>()
 
+// The full item (answer, close, snooze) opens in a slideover here, not on the inbox page; the link stays for a new tab.
+const openInboxItem = inject<(id: number) => void>('workTreeOpenInboxItem', () => {})
 const answer = inject<(id: number, text: string) => Promise<boolean>>('workTreeAnswer', async () => false)
 const text = ref('')
 const busy = ref(false)
@@ -87,12 +89,13 @@ async function send(value: string) {
         The answer was not sent. Try again.
       </p>
     </template>
-    <NuxtLink
-      :to="item.route"
+    <a
+      :href="item.route"
       class="work-link"
+      @click.prevent="openInboxItem(item.id)"
     >
       Open I-{{ item.id }}
-    </NuxtLink>
+    </a>
   </div>
 </template>
 

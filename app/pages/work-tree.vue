@@ -4,7 +4,9 @@ import type { Edge, Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
+import type { InboxOverview } from '#shared/types/inbox'
 import type { WorkEdge, WorkNode, WorkNodeItem, WorkScope, WorkTreeResponse } from '#shared/types/work-tree'
+import type { InboxEntry } from '~/utils/inbox'
 import { waitingOf } from '#shared/utils/work-waiting'
 import { foldWideParents, layoutWorkTree, roundedPath } from '~/utils/work-tree-layout'
 import type { LayoutGroup, Size } from '~/utils/work-tree-layout'
@@ -286,6 +288,25 @@ const itemOpen = ref(false)
 provide('workTreeOpenItem', (item: WorkNodeItem) => {
   openedItem.value = item
   itemOpen.value = true
+})
+// A link to an inbox item (`/inbox#I-12`) opens the same slideover as on the inbox page, filled from the inbox data. An item that
+// does not wait for him (answered, closed, snoozed, held in a chat) has no slideover: the inbox page says why.
+const inboxEntry = ref<InboxEntry | null>(null)
+const inboxCanBacklog = ref(false)
+const inboxCardTitle = ref<string | null>(null)
+const inboxOpen = ref(false)
+provide('workTreeOpenInboxItem', async (id: number) => {
+  const overview = await $fetch<InboxOverview>('/api/inbox').catch(() => null)
+  const entry = overview ? needsYouEntries(overview.tasks).find(e => e.item.id === id) : undefined
+  if (!overview || !entry) {
+    await navigateTo(`/inbox#I-${id}`)
+    return
+  }
+  inboxEntry.value = entry
+  inboxCanBacklog.value = overview.sessions.some(s => s.n === entry.task.session && s.backlog)
+  inboxCardTitle.value = (overview.cards ?? []).find(c => c.id === entry.item.card_id)?.title ?? null
+  itemOpen.value = false
+  inboxOpen.value = true
 })
 provide('workTreeAnswer', async (id: number, answer: string) => {
   await post('/api/inbox', { action: 'answer', id, answer })
@@ -1049,6 +1070,13 @@ const LEGEND = [
           :item="openedItem"
         />
       </PDSSlideover>
+      <InboxItemSlideover
+        v-model:open="inboxOpen"
+        :entry="inboxEntry"
+        :can-backlog="inboxCanBacklog"
+        :card-title="inboxCardTitle"
+        @changed="refresh()"
+      />
     </ClientOnly>
   </div>
 </template>

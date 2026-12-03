@@ -151,12 +151,33 @@ test('puts many leaves of one parent in a grid, folded to two rows until unfolde
   await expect(leaves).toHaveCount(8)
 })
 
-test('the links in a node can be clicked', async ({ page }) => {
+test('the links in a node can be clicked, an inbox item opens in place and is answered as on the inbox', async ({ page }) => {
+  const posts: Array<Record<string, unknown>> = []
+  const item = { id: 11, task_id: 1, kind: 'review', severity: 'critical', title: 'Review the base widgets', body: 'Please check the sizes', options: ['Approve', 'Reject'], anchors: [], status: 'open', answer: null, answered_at: null, backlog: false, delivered_at: null, delivered_to: null, snooze_until: null, note: null, source: 'cli', needs_you: true, created: '2026-11-29T08:00:00Z', updated: '2026-11-29T08:00:00Z' }
+  await page.route('**/api/inbox', async (route) => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON() as Record<string, unknown>)
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fulfill({
+      json: {
+        available: true,
+        tasks: [{ id: 1, title: 'Build the widgets', asked: '', status: 'waiting', session: 4, conversation: null, repo: null, branch: null, pr_url: null, links: [], handoff: '', next: '', short: '', source: 'hook', needs_you: 1, created: '2026-11-19T08:00:00Z', updated: '2026-11-20T08:00:00Z', summarized_at: null, closed_note: null, attachments: [], items: [item] }],
+        sessions: [], pins: [], reserved: [], cards: [], generatedAt: '2026-11-30T09:00:00Z',
+      },
+    })
+  })
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
   await page.getByTestId('work-node-pr:acme/app#1').getByRole('button', { name: /Review the base widgets/ }).dispatchEvent('click')
   await page.getByTestId('work-item-detail').getByRole('link', { name: 'Open I-11' }).click()
-  await expect(page).toHaveURL(/\/inbox#I-11$/)
+  // No navigation: the inbox slideover of the inbox page opens on the tree.
+  await expect(page).toHaveURL(/\/work-tree$/)
+  const detail = page.getByTestId('inbox-detail')
+  await expect(detail.getByText('Please check the sizes')).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('inbox-item-on-work-tree.png') })
+  await detail.getByRole('button', { name: 'Approve' }).click()
+  await expect.poll(() => posts[0]).toMatchObject({ action: 'answer', id: 11, answer: 'Approve' })
 })
 
 test('folds a parent with many branches to twelve, until unfolded', async ({ page }) => {

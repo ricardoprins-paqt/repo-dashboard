@@ -393,6 +393,16 @@ export function buildDecisionsBoard(def: BoardDef, tasks: InboxTask[], groups: W
  * a PR on a board; and open PRs (his, his review requests, colleagues' in followed repos) that are on no board. Each carries what
  * "attach to a topic" needs (`attach`), so nothing disappears without a place.
  */
+/**
+ * The PRs some board draws as a PR node, finished or not, in a chain or as a child: "PRs on no board" lists the other open PRs only.
+ * One calculation for the work tree built from the database and for the data-file fallback.
+ */
+export function tiedPrKeys(nodes: Iterable<WorkNode>): Set<string> {
+  const tied = new Set<string>()
+  for (const n of nodes) if (n.kind === 'pr') tied.add(n.id.slice(3, n.id.lastIndexOf('@')))
+  return tied
+}
+
 export function buildUntiedBoard(def: BoardDef, tasks: InboxTask[], groups: WorkGroupDef[], prs: Map<string, WorkPrInfo>, tiedPrs: ReadonlySet<string>, candidatePrs: string[], prItems: ReadonlyMap<string, InboxItem[]> = new Map()): { nodes: WorkNode[], edges: WorkEdge[] } {
   // An item about a PR that is on a board shows on that PR.
   const onBoardPr = new Set([...prItems].filter(([key]) => tiedPrs.has(key)).flatMap(([, list]) => list.map(i => i.id)))

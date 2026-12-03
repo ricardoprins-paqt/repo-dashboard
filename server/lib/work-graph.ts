@@ -1,7 +1,7 @@
 import type { InboxItem, InboxTask } from '../../shared/types/inbox.ts'
 import type { WorkBoard, WorkEdge, WorkGroupDef, WorkNode, WorkPrInfo } from '../../shared/types/work-tree.ts'
 import type { BoardDef, Relation } from './work-boards.ts'
-import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, repoHitKey } from './work-boards.ts'
+import { buildDecisionsBoard, buildGroupBoard, buildPrBoard, buildUntiedBoard, tiedPrKeys, repoHitKey } from './work-boards.ts'
 import { UNTIED_BOARD } from './work-groups.ts'
 import { waitingOf } from '../../shared/utils/work-waiting.ts'
 import { cardOf, prKey, taskPrKeys } from './work-tree.ts'
@@ -312,7 +312,7 @@ export function buildBoardsFromGraph({ graph, tasks, hidden, now = Date.now() }:
     return { board, nodes, edges: result.edges, hiddenIds: result.hiddenIds ?? [] }
   })
 
-  const tied = new Set(built.flatMap(b => b.nodes.filter(n => n.kind === 'pr' && n.done === null).map(n => n.id.slice(3, n.id.lastIndexOf('@')))))
+  const tied = tiedPrKeys(built.flatMap(b => b.nodes))
   const candidates = [...prs.values()].filter(p => p.state === 'OPEN' && (p.author?.toLowerCase() === me?.toLowerCase() || p.reviewRequested)).map(p => p.key)
   const u = buildUntiedBoard(UNTIED_BOARD, tasks, topicsWithItems, prs, tied, candidates, prItems)
   const untied: BuiltBoard = {

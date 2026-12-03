@@ -9,6 +9,8 @@ import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } 
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
 import { buildBoardsFromGraph, toGroup } from '../lib/work-graph'
+import { applyWorkItems } from '../lib/work-items'
+import type { WorkItem } from '../lib/work-items'
 import type { ApiBoard, ApiPr, ApiRelation, ApiTopic } from '../lib/work-graph'
 
 /**
@@ -38,6 +40,12 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
     if (fromDb) {
       const [boardsRes, topicsRes, relationsRes, prsRes] = fromDb
       const built = buildBoardsFromGraph({ graph: { boards: boardsRes.boards, topics: topicsRes.topics, relations: relationsRes.relations, prs: prsRes.prs, me: boardsRes.me }, tasks, hidden: hiddenStamps })
+      // The work items of the status service decide what is on the tree, when it has them (an older service has none).
+      const [wanted, proposed] = await Promise.all([
+        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items`, { timeout: 15000 }),
+        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?proposed=1`, { timeout: 15000 }).catch(() => ({ items: [] as WorkItem[] })),
+      ]).catch(() => null) ?? [null, null]
+      if (wanted) applyWorkItems([...built.boards, built.untied], built.untied, [...wanted.items, ...(proposed?.items ?? []).filter(p => !wanted.items.some(w => w.id === p.id))])
       // A card board without a PR is not worth a place in the list.
       const all = [...built.boards.filter(b => b.board.prs > 0 || b.board.status !== 'ready' || b.board.pinned || b.board.createdBy !== 'seed'), ...(built.untied.nodes.length ? [built.untied] : [])]
       const hiddenIds = all.flatMap(b => b.hiddenIds)

@@ -8,6 +8,7 @@ export const NODE_SIZE: Record<WorkNodeKind, { width: number, height: number }> 
   pr: { width: 280, height: 128 },
   group: { width: 280, height: 110 },
   item: { width: 280, height: 128 },
+  release: { width: 280, height: 112 },
 }
 
 export interface Size { width: number, height: number }

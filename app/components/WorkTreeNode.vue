@@ -15,6 +15,7 @@ const KIND: Record<WorkNodeKind, { label: string, color: 'warning' | 'danger' | 
   pr: { label: 'PR', color: 'info' },
   group: { label: 'Topic', color: undefined },
   item: { label: 'Decision', color: 'warning' },
+  release: { label: 'Release', color: 'warning' },
 }
 const ROWS_SHOWN = 3
 
@@ -23,6 +24,8 @@ const toggle = inject<(id: string) => void>('workTreeToggle', () => {})
 const openItem = inject<(item: WorkNodeItem) => void>('workTreeOpenItem', () => {})
 /** Confirms (true) or rejects (false) an item the AI proposed. */
 const decide = inject<(node: WorkNode, confirmed: boolean) => void>('workTreeProposal', () => {})
+const add = inject<(node: WorkNode) => void>('workTreeAdd', () => {})
+const itemsLive = inject<Ref<boolean>>('workTreeItemsLive', ref(false))
 const hide = inject<(node: WorkNode) => void>('workTreeHide', () => {})
 const topics = inject<Ref<Array<{ id: string, title: string }>>>('workTreeTopics', ref([]))
 const attach = inject<(ref: string, topic: string) => void>('workTreeAttach', () => {})
@@ -188,7 +191,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         v-if="node.reason || node.turn"
         class="work-node__meta work-node__reason"
         data-testid="work-node-reason"
-      >{{ node.reason }}<template v-if="node.reason && node.turn"> · </template><template v-if="node.turn">{{ node.turn === 'you' ? 'your turn' : "someone else's turn" }}</template></span>
+      >{{ node.reason }}<template v-if="node.reason && node.turn"> · </template><template v-if="node.turn">{{ node.turn === 'you' ? 'your turn' : node.waitingOn ? `waiting on ${node.waitingOn}` : "someone else's turn" }}</template></span>
       <span
         v-if="node.proposed"
         class="work-node__proposal nodrag nowheel nopan"
@@ -210,15 +213,29 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         v-if="node.subtitle || node.since"
         class="work-node__meta"
       >{{ node.subtitle }}<template v-if="node.subtitle && node.since"> · </template><template v-if="node.since">{{ relativeTime(node.since) }}</template></span>
-      <button
-        v-if="node.hideStamp"
-        type="button"
-        class="work-node__hide"
-        :title="`Not for me: hide ${node.title} until it changes`"
-        @click="hide(node)"
+      <span
+        v-if="node.hideStamp || (itemsLive && node.kind === 'pr' && !node.workItem && !node.done)"
+        class="work-node__actions"
       >
-        Not for me
-      </button>
+        <button
+          v-if="node.hideStamp"
+          type="button"
+          class="work-node__hide"
+          :title="`Not for me: hide ${node.title} until it changes`"
+          @click="hide(node)"
+        >
+          Not for me
+        </button>
+        <button
+          v-if="itemsLive && node.kind === 'pr' && !node.workItem && !node.done"
+          type="button"
+          class="work-node__hide nodrag nowheel nopan"
+          :title="`Add ${node.title} to my work`"
+          @click="add(node)"
+        >
+          Add to my work
+        </button>
+      </span>
       <label
         v-if="node.attach && topics.length"
         class="work-attach nodrag nowheel"
@@ -420,6 +437,8 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
   font-size: 0.6875rem;
   cursor: pointer;
 }
+
+.work-node__actions { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
 
 .work-node__hide {
   align-self: flex-start;

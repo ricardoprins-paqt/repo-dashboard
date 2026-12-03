@@ -288,7 +288,15 @@ provide('workTreeAnswer', async (id: number, answer: string) => {
   await post('/api/inbox', { action: 'answer', id, answer })
   return actionError.value === null
 })
-provide('workTreeHide', (n: WorkNode) => void post('/api/work-tree/hide', { id: n.id, stamp: n.hideStamp, kind: n.status === 'repo' ? 'repo' : n.kind, title: n.title, url: n.url, route: n.route }))
+// "Not for me": a work item is hidden in the status service (it stays hidden for its key); anything else in the dashboard's own list.
+provide('workTreeHide', (n: WorkNode) => void (n.workItem
+  ? post(`/api/work-items/${n.workItem}/hide`, {})
+  : post('/api/work-tree/hide', { id: n.id, stamp: n.hideStamp, kind: n.status === 'repo' ? 'repo' : n.kind, title: n.title, url: n.url, route: n.route })))
+// What the AI proposed: one click confirms or rejects it.
+provide('workTreeProposal', (n: WorkNode, confirmed: boolean) => void (n.workItem && post(`/api/work-items/${n.workItem}/${confirmed ? 'confirm' : 'reject'}`, {})))
+// "Add to my work" on a PR that is on the tree but not one of his work items; offered once the status service has work items.
+provide('workTreeAdd', (n: WorkNode) => void (n.kind === 'pr' && post('/api/work-items', { subject: n.id.replace(/^pr:/, '').replace(/@.*$/, '') })))
+provide('workTreeItemsLive', computed(() => (graph.value.nodes ?? []).some(n => Boolean(n.workItem))))
 const showAgain = (id: string) => post('/api/work-tree/unhide', { id })
 const settingsOpen = ref(false)
 // The topics, projects and features the boards are built from: edited here as JSON, checked and kept by the server.

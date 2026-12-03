@@ -569,8 +569,10 @@ test('every kind of node has an opaque background, the canvas never shows throug
 })
 
 test('shows why a node is on the tree and whose turn it is, and confirm or reject for a proposed item', async ({ page }) => {
-  const proposed = { ...fixtureNode('pr:acme/api#3'), id: 'item:77@b', kind: 'item' as const, title: 'Send Arlon an email', reason: 'proposed from a session', turn: 'you' as const, proposed: true, draft: null, links: [] }
-  const mine = { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#4', title: 'Mine', reason: 'follow-up of #261', turn: 'other' as const, links: [] }
+  const posts: string[] = []
+  const proposed = { ...fixtureNode('pr:acme/api#3'), id: 'item:77@b', kind: 'item' as const, title: 'Send Arlon an email', reason: 'proposed from a session', turn: 'you' as const, proposed: true, workItem: 'W-77', hideStamp: 'workitem', draft: null, links: [] }
+  const mine = { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#4', title: 'Mine', reason: 'follow-up of #261', turn: 'other' as const, waitingOn: 'CI', workItem: 'W-4', hideStamp: 'workitem', links: [] }
+  const other = { ...fixtureNode('pr:acme/api#3'), id: 'pr:acme/api#5@b', title: 'Not mine yet', links: [] }
   const lead = { ...fixtureNode('repo:card:1:acme/app'), id: 'group:b:t', kind: 'group' as const, title: 'T', status: 'topic' }
   await page.route('**/api/work-tree**', route => route.fulfill({
     json: {
@@ -578,15 +580,26 @@ test('shows why a node is on the tree and whose turn it is, and confirm or rejec
       source: 'database',
       boards: [{ id: 'b', title: 'B', hint: '', prs: 1, waiting: 0, status: 'ready' }],
       groups: [],
-      nodes: [lead, proposed, mine].map(n => ({ ...n, board: 'b' })),
-      edges: [proposed, mine].map(n => ({ id: `e-${n.id}`, source: lead.id, target: n.id, kind: 'structure' })),
+      nodes: [lead, proposed, mine, other].map(n => ({ ...n, board: 'b' })),
+      edges: [proposed, mine, other].map(n => ({ id: `e-${n.id}`, source: lead.id, target: n.id, kind: 'structure' })),
     },
   }))
+  await page.route('**/api/work-items**', (route) => {
+    posts.push(`${route.request().url().replace(/^.*\/api/, '/api')} ${route.request().postData() ?? ''}`)
+    return route.fulfill({ json: {} })
+  })
   await page.goto('/work-tree')
   await page.locator('.vue-flow__controls-fitview').click()
-  await expect(page.getByTestId('work-node-pr:acme/api#4').getByTestId('work-node-reason')).toHaveText('follow-up of #261 · someone else\'s turn')
+  await expect(page.getByTestId('work-node-pr:acme/api#4').getByTestId('work-node-reason')).toHaveText('follow-up of #261 · waiting on CI')
   const node = page.getByTestId('work-node-item:77@b')
   await expect(node.getByTestId('work-node-reason')).toHaveText('proposed from a session · your turn')
   await expect(node.getByRole('group', { name: /Proposed by the AI/ })).toBeVisible()
   await expect(page.getByTestId('work-node-pr:acme/api#4').getByRole('button', { name: 'Confirm' })).toHaveCount(0)
+  // One click confirms, "Add to my work" adds a PR that is not a work item, "Not for me" hides a work item in the status service.
+  await node.getByRole('button', { name: 'Confirm' }).click()
+  await expect.poll(() => posts.at(-1)).toMatch(/^\/api\/work-items\/W-77\/confirm/)
+  await page.getByTestId('work-node-pr:acme/api#5@b').getByRole('button', { name: 'Add to my work' }).click()
+  await expect.poll(() => posts.at(-1)).toContain('"subject":"acme/api#5"')
+  await page.getByTestId('work-node-pr:acme/api#4').getByRole('button', { name: 'Not for me' }).click()
+  await expect.poll(() => posts.at(-1)).toMatch(/^\/api\/work-items\/W-4\/hide/)
 })

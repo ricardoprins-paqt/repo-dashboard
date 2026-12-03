@@ -3,7 +3,7 @@
  * and a repo to its PRs in the order the work goes. Inbox items and tasks are not nodes: they show on the PR or repo they are about.
  */
 
-export type WorkNodeKind = 'card' | 'repo' | 'pr' | 'group' | 'item'
+export type WorkNodeKind = 'card' | 'repo' | 'pr' | 'group' | 'item' | 'release'
 
 /** An open item that waits for Ricardo, shown as a row on the PR, repo or card it is about. */
 export interface WorkNodeItem {
@@ -89,6 +89,10 @@ export interface WorkNode {
   /** Why it is on the tree ("mine", "review for me", "follow-up of #261", ...) and whose turn it is; set from the work items. */
   reason?: string | null
   turn?: 'you' | 'other' | null
+  /** Turn is 'other': who or what the item waits on (a login, CI, a release). */
+  waitingOn?: string | null
+  /** The work item behind the node ("W-42"): "Not for me", confirm and reject act on it. */
+  workItem?: string | null
   /** The AI proposed this item from text: Ricardo confirms or rejects it with one click. */
   proposed?: boolean
   /** Opens in a new tab (a PR). */

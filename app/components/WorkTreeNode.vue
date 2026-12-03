@@ -61,6 +61,8 @@ const cardCounts = computed(() => {
 })
 /** A merged PR: purple (the dashboard's own colour, app/assets/css/tailwind.css); a closed one stays grey. */
 const merged = computed(() => node.value.kind === 'pr' && node.value.done?.what === 'Merged')
+/** The footer of a PR names its repo and author; the number is in the link below it. */
+const subtitle = computed(() => (node.value.kind === 'pr' ? node.value.subtitle?.replace(/ #\d+/, '') : node.value.subtitle) ?? '')
 const doneDate = (at: string) => (at ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'an unknown day')
 const reviewLabel = computed(() => ({ APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review needed' } as Record<string, string>)[node.value.review ?? ''] ?? '')
 const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none: '', reviews: '', mine: '', repo: '' } as Record<string, string>)[node.value.status ?? ''] ?? '')
@@ -105,14 +107,6 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
           {{ node.done.what }}
         </PDSBadge>
         <PDSBadge
-          v-if="node.draft !== null && !node.done"
-          size="sm"
-          :appearance="node.draft ? 'outlined' : 'subtle'"
-          :color="node.draft ? undefined : 'success'"
-        >
-          {{ node.draft ? 'Draft' : 'Ready' }}
-        </PDSBadge>
-        <PDSBadge
           v-if="reviewLabel"
           size="sm"
           appearance="outlined"
@@ -127,13 +121,15 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         >
           Critical
         </PDSBadge>
-        <PDSBadge
+        <!-- Shown by the border (dashed = draft, brand colour = your move); said here for screen readers. -->
+        <span
+          v-if="node.draft && !node.done"
+          class="sr-only"
+        >Draft</span>
+        <span
           v-if="node.waitsForYou"
-          size="sm"
-          color="brand"
-        >
-          Waits for you
-        </PDSBadge>
+          class="sr-only"
+        >Waits for you</span>
         <span
           v-if="node.external"
           class="work-node__meta"
@@ -188,16 +184,10 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       <span
         v-if="node.merge && !node.done"
         class="work-node__merge"
-        :class="{ 'work-node__merge--ready': node.merge.ready }"
         data-testid="work-node-merge"
+        :title="`${node.merge.approvals} approvals`"
       >
-        <span
-          :title="`${node.merge.approvals} approvals`"
-          :class="{ 'work-node__ok': node.merge.approvals > 0 }"
-        >✓ {{ node.merge.approvals }}<span class="sr-only"> approvals</span></span>
-        <span v-if="node.merge.openComments">{{ node.merge.openComments }} open {{ node.merge.openComments === 1 ? 'comment' : 'comments' }}</span>
-        <strong v-if="node.merge.ready">Ready to merge</strong>
-        <span v-else>Not ready: {{ node.merge.blocker }}</span>
+        <span :class="{ 'work-node__ok': node.merge.approvals > 0 }">✓ {{ node.merge.approvals }}<span class="sr-only"> approvals</span></span>
       </span>
       <span
         v-if="node.done"
@@ -227,9 +217,9 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
         >Reject</PDSButton>
       </span>
       <span
-        v-if="node.subtitle || node.since"
+        v-if="subtitle || node.since"
         class="work-node__meta"
-      >{{ node.subtitle }}<template v-if="node.subtitle && node.since"> · </template><template v-if="node.since">{{ relativeTime(node.since) }}</template></span>
+      >{{ subtitle }}<template v-if="subtitle && node.since"> · </template><template v-if="node.since">{{ relativeTime(node.since) }}</template></span>
       <span
         v-if="node.hideStamp || (itemsLive && node.kind === 'pr' && !node.workItem && !node.done)"
         class="work-node__actions"
@@ -399,14 +389,11 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 .work-node__title--link:hover { text-decoration: underline; }
 
 .work-node__merge {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.5rem;
   color: var(--pds-color-foreground-muted);
   font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
 }
 
-.work-node__merge--ready { color: var(--pds-color-success-text, var(--pds-color-foreground)); }
 .work-node__ok { color: var(--pds-color-success-text, var(--pds-color-foreground)); font-weight: 600; }
 
 .work-node__counts {
@@ -462,6 +449,16 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-node__actions { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+
+/* Secondary actions stay out of the way until the card is pointed at or focused; on touch they stay visible. */
+@media (hover: hover) {
+  .work-node__actions { opacity: 0; transition: opacity 120ms ease-out; }
+  .work-node:hover .work-node__actions,
+  .work-node:focus-within .work-node__actions { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-node__actions { transition: none; }
+}
 
 .work-node__hide {
   align-self: flex-start;

@@ -6,7 +6,7 @@ import { base } from './work-boards.ts'
  * The work items of the status service (plans/repo-dashboard/work-items-api.md in pds-backlog): the things that need Ricardo, each
  * with a reason and whose turn it is. When the service has them, they decide what the work tree shows.
  */
-export type WorkItemType = 'my-pr' | 'review-requested' | 'unresolved-comments' | 'decision' | 'question' | 'release' | 'update-project' | 'action' | 'manual'
+export type WorkItemType = 'my-pr' | 'review-requested' | 'unresolved-comments' | 'decision' | 'question' | 'review' | 'conflict' | 'release' | 'update-project' | 'action' | 'manual'
 
 export interface WorkItem {
   id: string
@@ -40,6 +40,12 @@ export interface WorkItem {
 const PR_TYPES = new Set<WorkItemType>(['my-pr', 'review-requested', 'unresolved-comments'])
 const PR_KEY = /^[\w.-]+\/[\w.-]+#\d+$/
 
+/**
+ * The PR whose node carries the item: the PR itself for the PR types, and for a plain review of an inbox item the PR it is about (a
+ * plain review is not a node of its own: the PR shows it waits, as for the other review items).
+ */
+const prOfItem = (i: WorkItem): string | null => (PR_TYPES.has(i.type) ? i.subject : i.type === 'review' && i.parent?.kind === 'pr' ? i.parent.key : null)
+
 interface Board {
   nodes: WorkNode[]
   edges: WorkEdge[]
@@ -58,7 +64,10 @@ export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[])
   const open = items.filter(i => i.state === 'open' && !i.hidden)
   const real = open.filter(i => !i.proposed)
   const byPr = new Map<string, WorkItem[]>()
-  for (const i of real) if (PR_TYPES.has(i.type) && i.subject) byPr.set(i.subject, [...(byPr.get(i.subject) ?? []), i])
+  for (const i of real) {
+    const key = prOfItem(i)
+    if (key) byPr.set(key, [...(byPr.get(key) ?? []), i])
+  }
 
   for (const b of boards) {
     // PRs: reason and turn from their items, and out when nothing needs him.
@@ -92,7 +101,7 @@ export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[])
 
     // Everything that is not a PR: a node under what it hangs under.
     for (const i of [...real, ...open.filter(x => x.proposed)]) {
-      if (PR_TYPES.has(i.type) || i.type === 'release') continue
+      if (prOfItem(i) || i.type === 'release') continue
       const inboxNode = i.subject && /^I-\d+$/.test(i.subject) ? b.nodes.find(n => n.kind === 'item' && n.id.startsWith(`item:${i.subject!.slice(2)}@`)) : undefined
       if (inboxNode) {
         annotate(inboxNode, i)
@@ -146,7 +155,7 @@ export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[])
   // Items under nothing the boards have: on their own, so they are not lost.
   const placed = new Set(boards.flatMap(b => b.nodes.map(n => n.workItem).filter(Boolean)))
   for (const i of open) {
-    if (placed.has(i.id) || PR_TYPES.has(i.type) || i.type === 'release' || (i.parent && i.parent.kind !== 'topic' && PR_KEY.test(i.parent.key))) continue
+    if (placed.has(i.id) || prOfItem(i) || i.type === 'release' || (i.parent && i.parent.kind !== 'topic' && PR_KEY.test(i.parent.key))) continue
     if (loose.nodes.some(n => n.workItem === i.id)) continue
     loose.nodes.push(itemNode(`witem:${i.id}@loose`, 'untied', i))
   }

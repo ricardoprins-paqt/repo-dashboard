@@ -66,6 +66,17 @@ describe('work items on the work tree', () => {
     expect(b.edges.some(e => e.source === 'pr:paqtdesign/paqt-ds-blocks#70@b' && e.target === 'witem:W-7@b')).toBe(true)
   })
 
+  it('folds a plain review of an inbox item into its PR, and keeps a conflict as a node', () => {
+    const b = board()
+    applyWorkItems([b], board(), [
+      item({ id: 'W-9', type: 'review', subject: 'I-600', reason: 'Session 3 asks you to check it', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
+      item({ id: 'W-10', type: 'conflict', subject: 'I-601', title: 'Conflict', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
+    ])
+    expect(b.nodes.find(n => n.id === 'pr:paqtdesign/paqt-ds#341@b')).toMatchObject({ reason: 'Session 3 asks you to check it', workItem: 'W-9' })
+    expect(b.nodes.some(n => n.id === 'witem:W-9@b')).toBe(false)
+    expect(b.nodes.some(n => n.id === 'witem:W-10@b')).toBe(true)
+  })
+
   it('puts an item that hangs under nothing on the loose board', () => {
     const loose = board()
     loose.nodes = []

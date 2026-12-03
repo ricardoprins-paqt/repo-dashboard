@@ -235,3 +235,41 @@ function recount(b: Board) {
   b.board.prs = things.filter(n => n.kind === 'pr').length
   b.board.waiting = waitingOf(b.nodes.filter(n => n.done === null))
 }
+
+/**
+ * Takes out the threads that are completely done: a finished node (a merged or closed PR, an answered or closed item) with nothing
+ * open below it, however deep. Nothing is left to act on, so it only adds noise. A node with an open thing below it stays, and so do
+ * leads (a topic or a repo), except a repo left without anything.
+ */
+export function pruneDoneThreads(b: { nodes: WorkNode[], edges: WorkEdge[] }): void {
+  const out = new Map<string, string[]>()
+  for (const e of b.edges) out.set(e.source, [...(out.get(e.source) ?? []), e.target])
+  const byId = new Map(b.nodes.map(n => [n.id, n]))
+  const memo = new Map<string, boolean>()
+  /** True when the node is finished and everything below it is too. */
+  const finished = (id: string, path: Set<string>): boolean => {
+    const known = memo.get(id)
+    if (known !== undefined) return known
+    const n = byId.get(id)
+    if (!n || n.done === null || path.has(id)) return false
+    path.add(id)
+    const result = (out.get(id) ?? []).every(t => finished(t, path))
+    path.delete(id)
+    memo.set(id, result)
+    return result
+  }
+  const gone = new Set(b.nodes.filter(n => finished(n.id, new Set())).map(n => n.id))
+  if (!gone.size) return
+  b.nodes = b.nodes.filter(n => !gone.has(n.id))
+  b.edges = b.edges.filter(e => !gone.has(e.source) && !gone.has(e.target))
+  for (let again = true; again;) {
+    again = false
+    for (const n of b.nodes) {
+      if (n.kind === 'repo' && !b.edges.some(e => e.source === n.id)) {
+        b.nodes = b.nodes.filter(x => x.id !== n.id)
+        b.edges = b.edges.filter(e => e.target !== n.id)
+        again = true
+      }
+    }
+  }
+}

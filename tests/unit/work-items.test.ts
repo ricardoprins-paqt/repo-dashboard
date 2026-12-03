@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkEdge, WorkNode } from '../../shared/types/work-tree'
 import { base } from '../../server/lib/work-boards'
-import { applyWorkItems } from '../../server/lib/work-items'
+import { applyWorkItems, pruneDoneThreads } from '../../server/lib/work-items'
 import type { WorkItem } from '../../server/lib/work-items'
 
 const item = (partial: Partial<WorkItem> & Pick<WorkItem, 'id' | 'type'>): WorkItem => ({
@@ -84,5 +84,27 @@ describe('work items on the work tree', () => {
     applyWorkItems([board()], loose, [item({ id: 'W-8', type: 'manual', title: 'Call the client' })])
     expect(loose.nodes.map(n => n.id)).toEqual(['witem:W-8@loose'])
     expect(loose.board.waiting).toBe(1)
+  })
+})
+
+describe('threads that are completely done', () => {
+  const done = { at: '2026-12-01T10:00:00Z', what: 'Merged', note: null }
+  const item = (id: number, d: WorkNode['done']) => base({ id: `item:${id}@b`, board: 'b', kind: 'item', title: `I-${id}`, done: d })
+
+  it('removes a merged PR with only answered questions below it, and a repo left empty, but keeps a thread with something open', () => {
+    const repo = base({ id: 'repo:b:o/a', board: 'b', kind: 'repo', title: 'a' })
+    const finished = pr('o/a#1', { done })
+    const q1 = item(1, { at: done.at, what: 'Answered', note: 'yes' })
+    const openRoot = pr('o/a#2', { done })
+    const openQuestion = item(2, null)
+    const lead = base({ id: 'group:b:t', board: 'b', kind: 'group', title: 'T' })
+    const lone = pr('o/b#3', { done })
+    const b = {
+      nodes: [repo, finished, q1, lead, openRoot, openQuestion, lone],
+      edges: [edge(repo.id, finished.id), edge(finished.id, q1.id), edge(lead.id, openRoot.id), edge(openRoot.id, openQuestion.id), edge(lead.id, lone.id)],
+    }
+    pruneDoneThreads(b)
+    expect(b.nodes.map(n => n.id).sort()).toEqual([lead.id, openQuestion.id, openRoot.id].sort())
+    expect(b.edges.map(e => e.id).sort()).toEqual([edge(lead.id, openRoot.id).id, edge(openRoot.id, openQuestion.id).id].sort())
   })
 })

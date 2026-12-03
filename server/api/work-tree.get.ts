@@ -9,7 +9,7 @@ import { cachedViewer, fetchPrs, fetchStackParents, searchRepoPrs, searchWork } 
 import type { WorkSearch } from '../lib/work-tree-prs'
 import { readSettings } from '../lib/work-tree-settings'
 import { buildBoardsFromGraph, toGroup } from '../lib/work-graph'
-import { applyWorkItems } from '../lib/work-items'
+import { applyWorkItems, pruneDoneThreads } from '../lib/work-items'
 import type { WorkItem } from '../lib/work-items'
 import type { ApiBoard, ApiPr, ApiRelation, ApiTopic } from '../lib/work-graph'
 
@@ -46,6 +46,8 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
         $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?proposed=1`, { timeout: 15000 }).catch(() => ({ items: [] as WorkItem[] })),
       ]).catch(() => null) ?? [null, null]
       if (wanted) applyWorkItems([...built.boards, built.untied], built.untied, [...wanted.items, ...(proposed?.items ?? []).filter(p => !wanted.items.some(w => w.id === p.id))])
+      // A thread that is completely done (merged PR, its questions answered) has nothing left to act on: it is not shown.
+      for (const b of [...built.boards, built.untied]) pruneDoneThreads(b)
       // A card board without a PR is not worth a place in the list.
       const all = [...built.boards.filter(b => b.board.prs > 0 || b.board.status !== 'ready' || b.board.pinned || b.board.createdBy !== 'seed'), ...(built.untied.nodes.length ? [built.untied] : [])]
       const hiddenIds = all.flatMap(b => b.hiddenIds)

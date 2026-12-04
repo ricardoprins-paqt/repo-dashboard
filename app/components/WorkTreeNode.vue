@@ -107,7 +107,7 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
           {{ statusLabel }}
         </PDSBadge>
         <PDSBadge
-          v-if="node.done"
+          v-if="node.done && !(node.done.what === 'Answered' && node.done.note)"
           size="sm"
           :appearance="merged ? 'subtle' : 'outlined'"
           :class="{ 'work-badge--merged': merged }"
@@ -199,9 +199,9 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
       </span>
       <span
         v-if="node.done"
-        class="work-node__meta"
+        class="work-node__meta work-node__reason"
         :title="node.done.note ?? undefined"
-      >{{ node.done.what }} on {{ doneDate(node.done.at) }}<template v-if="node.done.note"> · {{ node.done.note }}</template></span>
+      ><template v-if="node.done.what === 'Answered' && node.done.note">Answered: {{ node.done.note }} · {{ doneDate(node.done.at) }}</template><template v-else>{{ node.done.what }} on {{ doneDate(node.done.at) }}<template v-if="node.done.note"> · {{ node.done.note }}</template></template></span>
       <span
         v-if="node.reason || node.turn"
         class="work-node__meta work-node__reason"

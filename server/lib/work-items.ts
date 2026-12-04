@@ -26,6 +26,16 @@ export interface WorkItem {
   source: 'rule' | 'manual' | 'ai'
   proposed: boolean
   hidden: boolean
+  /** What happened to it: Ricardo's answer, or how its subject ended; null while nothing did. */
+  outcome?: {
+    answer?: string | null
+    answeredAt?: string | null
+    answeredBy?: string | null
+    ended?: 'done' | 'obsolete' | 'merged' | 'closed' | null
+    endedAt?: string | null
+    endedBy?: string | null
+    note?: string | null
+  } | null
   release?: {
     package: string
     repo: string
@@ -46,6 +56,17 @@ const PR_KEY = /^[\w.-]+\/[\w.-]+#\d+$/
  */
 const prOfItem = (i: WorkItem): string | null => (PR_TYPES.has(i.type) ? i.subject : null)
 
+/** The inbox types whose finished items stay on the tree with their outcome. */
+const FINISHED_TYPES = new Set<WorkItemType>(['decision', 'question', 'review', 'conflict'])
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** The finished mark of an item: Ricardo's answer and who gave it, or how it ended. */
+function doneOf(i: WorkItem): NonNullable<WorkNode['done']> {
+  const o = i.outcome ?? {}
+  if (o.answer) return { at: o.answeredAt ?? i.closedAt ?? '', what: 'Answered', note: [o.answer, o.answeredBy ? capital(o.answeredBy) : null].filter(Boolean).join(' · ') }
+  return { at: o.endedAt ?? i.closedAt ?? '', what: capital(o.ended ?? 'closed'), note: o.note ?? i.closedReason ?? null }
+}
+
 interface Board {
   nodes: WorkNode[]
   edges: WorkEdge[]
@@ -63,6 +84,7 @@ const prKeyOf = (n: WorkNode) => (n.kind === 'pr' ? n.id.slice(3, n.id.lastIndex
 export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[]): void {
   const open = items.filter(i => i.state === 'open' && !i.hidden)
   const real = open.filter(i => !i.proposed)
+  const finished = items.filter(i => i.state === 'closed' && !i.hidden && FINISHED_TYPES.has(i.type) && i.outcome)
   const byPr = new Map<string, WorkItem[]>()
   // A PR with an item of its own under it stays on the tree, even when no PR-type item is about the PR itself.
   const hasChildItems = new Set<string>()
@@ -115,6 +137,26 @@ export function applyWorkItems(boards: Board[], loose: Board, items: WorkItem[])
       const id = `witem:${i.id}@${board}`
       if (has(id)) continue
       b.nodes.push(itemNode(id, board, i))
+      b.edges.push({ id: `${parent.id}->${id}`, source: parent.id, target: id, kind: 'structure' })
+    }
+
+    // Finished inbox items stay where they were, greyed, with the answer or how they ended; they never count as waiting.
+    for (const i of finished) {
+      const inboxNode = i.subject && /^I-\d+$/.test(i.subject) ? b.nodes.find(n => n.kind === 'item' && n.id.startsWith(`item:${i.subject!.slice(2)}@`)) : undefined
+      const done = doneOf(i)
+      if (inboxNode) {
+        inboxNode.done = done
+        inboxNode.waitsForYou = false
+        continue
+      }
+      const parent = i.parent ? nodeOfKey(i.parent.kind, i.parent.key) : undefined
+      const id = `witem:${i.id}@${board}`
+      if (!parent || has(id)) continue
+      const node = itemNode(id, board, i)
+      node.done = done
+      node.waitsForYou = false
+      node.hideStamp = ''
+      b.nodes.push(node)
       b.edges.push({ id: `${parent.id}->${id}`, source: parent.id, target: id, kind: 'structure' })
     }
 
@@ -279,8 +321,8 @@ function recount(b: Board) {
 }
 
 /**
- * Takes out the threads that are completely done: a finished node (a merged or closed PR, an answered or closed item) with nothing
- * open below it, however deep. Nothing is left to act on, so it only adds noise. A node with an open thing below it stays, and so do
+ * Takes out the threads that are completely done: a finished node (a merged or closed PR) with nothing open below it, however deep,
+ * and no answered or closed item (those stay in place for `showDoneDays`, greyed, with the answer). Nothing is left to act on, so it only adds noise. A node with an open thing below it stays, and so do
  * leads (a topic or a repo), except a repo left without anything.
  */
 export function pruneDoneThreads(b: { nodes: WorkNode[], edges: WorkEdge[] }): void {
@@ -293,7 +335,8 @@ export function pruneDoneThreads(b: { nodes: WorkNode[], edges: WorkEdge[] }): v
     const known = memo.get(id)
     if (known !== undefined) return known
     const n = byId.get(id)
-    if (!n || n.done === null || path.has(id)) return false
+    // An item he answered or closed stays, greyed, with its answer, for the days the board shows finished work; so does what it hangs under.
+    if (!n || n.done === null || n.kind === 'item' || path.has(id)) return false
     path.add(id)
     const result = (out.get(id) ?? []).every(t => finished(t, path))
     path.delete(id)

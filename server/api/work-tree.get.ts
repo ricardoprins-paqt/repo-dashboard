@@ -44,7 +44,7 @@ export default defineEventHandler(async (event): Promise<WorkTreeResponse> => {
       const built = buildBoardsFromGraph({ graph: { boards: boardsRes.boards, topics: topicsRes.topics, relations: relationsRes.relations, prs: prsRes.prs, me: boardsRes.me }, tasks, hidden: hiddenStamps })
       // The work items of the status service decide what is on the tree, when it has them (an older service has none).
       const [wanted, proposed] = await Promise.all([
-        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?area=${area}`, { timeout: 15000 }),
+        $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?area=${area}&state=all&since=${encodeURIComponent(new Date(Date.now() - 14 * 86_400_000).toISOString())}`, { timeout: 15000 }),
         $fetch<{ items: WorkItem[] }>(`${api}/api/work-items?proposed=1&area=${area}`, { timeout: 15000 }).catch(() => ({ items: [] as WorkItem[] })),
       ]).catch(() => null) ?? [null, null]
       if (wanted) {

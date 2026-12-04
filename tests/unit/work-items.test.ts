@@ -92,6 +92,20 @@ describe('work items on the work tree', () => {
     expect(b.edges.some(e => e.source === 'pr:paqtdesign/paqt-ds#341@b' && e.target === 'witem:W-432@b')).toBe(true)
   })
 
+  it('keeps a finished decision under its topic, greyed with the answer and who gave it, and does not count it', () => {
+    const b = board()
+    applyWorkItems([b], board(), [
+      item({
+        id: 'W-428', type: 'decision', subject: 'I-1195', title: 'Prettier or Stylistic?', state: 'closed', turn: 'other', closedAt: '2026-12-04T12:37:24Z', closedReason: 'done 4 Dec',
+        parent: { kind: 'topic', key: 'blocks' },
+        outcome: { answer: 'Prettier (recommended)', answeredAt: '2026-12-04T12:35:47Z', answeredBy: 'ricardo', ended: 'done', endedAt: '2026-12-04T12:37:10Z', endedBy: 'session', note: 'acted on in the session' },
+      }),
+    ])
+    const node = b.nodes.find(n => n.id === 'witem:W-428@b')
+    expect(node).toMatchObject({ title: 'Prettier or Stylistic?', waitsForYou: false, done: { at: '2026-12-04T12:35:47Z', what: 'Answered', note: 'Prettier (recommended) · Ricardo' } })
+    expect(b.board.waiting).toBe(0)
+  })
+
   it('puts an item that hangs under nothing on the loose board', () => {
     const loose = board()
     loose.nodes = []
@@ -106,7 +120,7 @@ describe('threads that are completely done', () => {
   const done = { at: '2026-12-01T10:00:00Z', what: 'Merged', note: null }
   const item = (id: number, d: WorkNode['done']) => base({ id: `item:${id}@b`, board: 'b', kind: 'item', title: `I-${id}`, done: d })
 
-  it('removes a merged PR with only answered questions below it, and a repo left empty, but keeps a thread with something open', () => {
+  it('removes a merged PR thread without items and a repo left empty, but keeps answered items (and what they hang under) and open threads', () => {
     const repo = base({ id: 'repo:b:o/a', board: 'b', kind: 'repo', title: 'a' })
     const finished = pr('o/a#1', { done })
     const q1 = item(1, { at: done.at, what: 'Answered', note: 'yes' })
@@ -119,8 +133,8 @@ describe('threads that are completely done', () => {
       edges: [edge(repo.id, finished.id), edge(finished.id, q1.id), edge(lead.id, openRoot.id), edge(openRoot.id, openQuestion.id), edge(lead.id, lone.id)],
     }
     pruneDoneThreads(b)
-    expect(b.nodes.map(n => n.id).sort()).toEqual([lead.id, openQuestion.id, openRoot.id].sort())
-    expect(b.edges.map(e => e.id).sort()).toEqual([edge(lead.id, openRoot.id).id, edge(openRoot.id, openQuestion.id).id].sort())
+    expect(b.nodes.map(n => n.id).sort()).toEqual([repo.id, finished.id, q1.id, lead.id, openQuestion.id, openRoot.id].sort())
+    expect(b.nodes.some(n => n.id === lone.id)).toBe(false)
   })
 })
 

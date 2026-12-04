@@ -684,3 +684,37 @@ test('a review request is labelled Review, not Decision', async ({ page }) => {
   await expect(page.getByTestId('work-node-witem:W-176@b')).toContainText('Review')
   await expect(page.getByTestId('work-node-witem:W-176@b')).not.toContainText('Decision')
 })
+
+test('an answered decision stays on the board, greyed, with its answer, and is not counted', async ({ page }) => {
+  let answered = false
+  const lead = { ...fixtureNode('repo:card:1:acme/app'), id: 'group:decisions:t', board: 'decisions', kind: 'group' as const, title: 'A topic' }
+  const decision = () => ({
+    ...fixtureNode('pr:acme/api#3'), id: 'item:5@decisions', board: 'decisions', kind: 'item' as const, title: 'Which size?', waitsForYou: !answered, draft: null, links: [], url: null, route: '/inbox#I-5',
+    done: answered ? { at: '2026-12-04T12:35:47Z', what: 'Answered', note: 'Large' } : null,
+    items: [{ id: 5, kind: 'decision' as const, title: 'Which size?', critical: false, created: '2026-11-30T08:00:00Z', waits: !answered, body: 'Small or large.', options: ['Small', 'Large'], done: answered ? { at: '2026-12-04T12:35:47Z', text: 'Large' } : null, route: '/inbox#I-5' }],
+  })
+  await page.route('**/api/work-tree**', route => route.fulfill({
+    json: {
+      ...workTreeFixture,
+      boards: [{ id: 'decisions', title: 'Decisions for you', hint: '', prs: answered ? 0 : 1, waiting: answered ? 0 : 1 }],
+      groups: [],
+      nodes: [lead, decision()],
+      edges: [{ id: 'e', source: lead.id, target: 'item:5@decisions', kind: 'structure' }],
+    },
+  }))
+  await page.route('**/api/inbox', (route) => {
+    if (route.request().method() === 'POST') answered = true
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const node = page.getByTestId('work-node-item:5@decisions')
+  await expect(page.getByTestId('work-tree-summary')).toContainText('1 wait for you')
+  await node.getByRole('button', { name: 'Which size?' }).dispatchEvent('click')
+  await page.getByTestId('work-item-detail').getByRole('button', { name: 'Large' }).click()
+  // The node stays where it was, greyed, with the answer and the day; nothing waits for him any more.
+  await expect(node).toContainText('Answered: Large')
+  await expect(node.getByText('Answered', { exact: true })).toHaveCount(0)
+  await expect(node).toHaveClass(/work-node--done/)
+  await expect(page.getByTestId('work-tree-summary')).toContainText('0 wait for you')
+})

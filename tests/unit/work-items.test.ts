@@ -81,6 +81,17 @@ describe('work items on the work tree', () => {
     expect(b.nodes.some(n => n.id === 'witem:W-10@b')).toBe(true)
   })
 
+  it('draws a running task as a quiet node under its PR: nothing waits for him, the kind follows the type', () => {
+    const b = board()
+    applyWorkItems([b], board(), [
+      item({ id: 'W-432', type: 'task', subject: 'T-257', title: 'ESLint config research', reason: 'Session 13 is working on this', turn: 'other', waitingOn: 'session 13', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
+      item({ id: 'W-433', type: 'review', subject: 'I-971', title: 'Please look', parent: { kind: 'pr', key: 'paqtdesign/paqt-ds#341' } }),
+    ])
+    expect(b.nodes.find(n => n.id === 'witem:W-432@b')).toMatchObject({ status: 'running', waitsForYou: false, muted: true, subtitle: 'session 13 · in progress', route: '/inbox#task-257', workType: 'task', hideStamp: '' })
+    expect(b.nodes.find(n => n.id === 'witem:W-433@b')).toMatchObject({ workType: 'review', waitsForYou: true })
+    expect(b.edges.some(e => e.source === 'pr:paqtdesign/paqt-ds#341@b' && e.target === 'witem:W-432@b')).toBe(true)
+  })
+
   it('puts an item that hangs under nothing on the loose board', () => {
     const loose = board()
     loose.nodes = []

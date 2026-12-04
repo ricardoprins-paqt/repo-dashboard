@@ -6,7 +6,7 @@ import { base } from './work-boards.ts'
  * The work items of the status service (plans/repo-dashboard/work-items-api.md in pds-backlog): the things that need Ricardo, each
  * with a reason and whose turn it is. When the service has them, they decide what the work tree shows.
  */
-export type WorkItemType = 'my-pr' | 'review-requested' | 'unresolved-comments' | 'decision' | 'question' | 'review' | 'conflict' | 'release' | 'update-project' | 'action' | 'manual'
+export type WorkItemType = 'my-pr' | 'review-requested' | 'unresolved-comments' | 'decision' | 'question' | 'review' | 'conflict' | 'release' | 'update-project' | 'action' | 'manual' | 'task'
 
 export interface WorkItem {
   id: string
@@ -170,6 +170,7 @@ function annotate(n: WorkNode, i: WorkItem) {
   n.turn = i.turn
   n.waitingOn = i.turn === 'other' ? (i.waitingOn ?? null) : null
   n.workItem = i.id
+  n.workType = i.type
   n.hideStamp = 'workitem'
   n.proposed = i.proposed
   n.waitsForYou = i.turn === 'you' && !i.proposed
@@ -187,6 +188,19 @@ function itemNode(id: string, board: string | null, i: WorkItem): WorkNode {
     links: i.url ? [{ label: i.subject ?? 'Open', url: i.url, route: null }] : [],
   })
   annotate(n, i)
+  if (i.type === 'task') {
+    // A task a session is working on right now: a quiet node, nothing for Ricardo to do. Its title opens the task on the inbox.
+    n.status = 'running'
+    n.muted = true
+    n.waitsForYou = false
+    n.turn = null
+    n.waitingOn = null
+    n.reason = null
+    n.hideStamp = ''
+    n.subtitle = `${i.waitingOn ?? 'a session'} · in progress`
+    n.route = i.subject ? `/inbox#task-${i.subject.replace(/^T-/, '')}` : null
+    n.links = []
+  }
   return n
 }
 

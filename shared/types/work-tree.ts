@@ -93,6 +93,8 @@ export interface WorkNode {
   waitingOn?: string | null
   /** The work item behind the node ("W-42"): "Not for me", confirm and reject act on it. */
   workItem?: string | null
+  /** The type of that work item (review, decision, question, conflict, task, ...): the kind label of the node follows it. */
+  workType?: string | null
   /** The AI proposed this item from text: Ricardo confirms or rejects it with one click. */
   proposed?: boolean
   /** Opens in a new tab (a PR). */

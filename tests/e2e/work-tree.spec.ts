@@ -648,3 +648,39 @@ test('the Lab page shows the lab work items, the work tree leaves them out', asy
   expect(areas[0]).toBe('main')
   expect(areas.at(-1)).toBe('lab')
 })
+
+test('the zoom buttons do not cover a node after the view is fitted', async ({ page }) => {
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const controls = await page.locator('.vue-flow__controls').boundingBox()
+  expect(controls).not.toBeNull()
+  for (const node of await page.locator('.work-node').all()) {
+    const box = await node.boundingBox()
+    if (!box || !controls) continue
+    const overlaps = box.x < controls.x + controls.width && box.x + box.width > controls.x && box.y < controls.y + controls.height && box.y + box.height > controls.y
+    expect(overlaps, await node.getAttribute('data-testid') ?? '').toBe(false)
+  }
+})
+
+test('a task a session is working on is a quiet node, not something that waits for him', async ({ page }) => {
+  const group = { ...fixtureNode('repo:card:1:acme/api'), id: 'group:b:eslint-config', kind: 'group' as const, title: 'eslint-config', board: 'b' }
+  const running = { ...fixtureNode('repo:card:1:acme/api'), id: 'witem:W-432@b', kind: 'item' as const, board: 'b', title: 'ESLint config research', subtitle: 'session 13 · in progress', status: 'running', workItem: 'W-432', workType: 'task', muted: true, url: null, route: '/inbox#task-257', links: [], since: '2026-12-04T12:08:09Z' }
+  await page.route('**/api/work-tree**', route => route.fulfill({ json: { ...workTreeFixture, nodes: [group, running], edges: [{ id: 'e', source: group.id, target: running.id, kind: 'structure' }] } }))
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  const node = page.getByTestId('work-node-witem:W-432@b')
+  await expect(node).toContainText('Running')
+  await expect(node).toContainText('session 13 · in progress')
+  await expect(node).not.toContainText('Waits for you')
+  await expect(node).not.toHaveClass(/work-node--waits/)
+  await expect(node.getByRole('link', { name: 'ESLint config research' })).toHaveAttribute('href', '/inbox#task-257')
+})
+
+test('a review request is labelled Review, not Decision', async ({ page }) => {
+  const review = { ...fixtureNode('repo:card:1:acme/api'), id: 'witem:W-176@b', kind: 'item' as const, board: 'b', title: '#324 table fixes done', workItem: 'W-176', workType: 'review', waitsForYou: true, turn: 'you' as const, reason: 'Session 13 asks you to check', hideStamp: 'workitem', links: [], route: null }
+  await page.route('**/api/work-tree**', route => route.fulfill({ json: { ...workTreeFixture, nodes: [review], edges: [] } }))
+  await page.goto('/work-tree')
+  await page.locator('.vue-flow__controls-fitview').click()
+  await expect(page.getByTestId('work-node-witem:W-176@b')).toContainText('Review')
+  await expect(page.getByTestId('work-node-witem:W-176@b')).not.toContainText('Decision')
+})

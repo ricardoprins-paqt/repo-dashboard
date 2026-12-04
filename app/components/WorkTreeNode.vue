@@ -47,7 +47,15 @@ const node = computed(() => props.data)
 /** A decision or question node: its title opens the answer slideover. */
 const item = computed(() => (node.value.kind === 'item' ? (node.value.items[0] ?? null) : null))
 const ITEM_KIND = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', fyi: 'FYI' } as const
-const kind = computed(() => (item.value ? { ...KIND.item, label: ITEM_KIND[item.value.kind] } : KIND[node.value.kind]))
+const WORK_TYPE_LABEL: Record<string, string> = { decision: 'Decision', question: 'Question', review: 'Review', conflict: 'Conflict', task: 'Running' }
+/** An item node is labelled by its work item's type (a follow-up review is not a decision), else by the inbox item's kind. */
+const kind = computed(() => {
+  if (node.value.kind !== 'item') return KIND[node.value.kind]
+  const type = node.value.workType ? WORK_TYPE_LABEL[node.value.workType] : undefined
+  if (node.value.workType === 'task') return { label: 'Running', color: undefined }
+  if (type) return { ...KIND.item, label: type }
+  return item.value ? { ...KIND.item, label: ITEM_KIND[item.value.kind] } : KIND.item
+})
 /** The title opens the thing the node is about: the PR on GitHub, the item or task or card in the dashboard. */
 const titleLink = computed<WorkLink>(() => ({ label: node.value.title, url: node.value.url, route: node.value.route }))
 const hasTitleLink = computed(() => titleLink.value.url !== null || titleLink.value.route !== null)

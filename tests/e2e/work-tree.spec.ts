@@ -537,7 +537,8 @@ test('the sidebar can be resized by its edge or the arrow keys, within limits, a
   expect(await width()).toBe(192)
   await page.keyboard.press('ArrowRight')
   await page.reload()
-  expect(await width()).toBe(208)
+  // The stored width is applied once the page is mounted.
+  await expect.poll(width).toBe(208)
 })
 
 test('every kind of node has an opaque background, the canvas never shows through', async ({ page }) => {

@@ -395,6 +395,8 @@ const statusLabel = computed(() => ({ focused: 'Focused', parked: 'Parked', none
 }
 
 .work-node__title--link:hover { text-decoration: underline; }
+/* The title of an item is a button: buttons centre their text, every other card aligns it to the start. */
+button.work-node__title { padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 
 .work-node__merge {
   color: var(--pds-color-foreground-muted);

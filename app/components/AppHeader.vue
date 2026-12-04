@@ -114,6 +114,7 @@ function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
             />
             <PDSButton
               appearance="outlined"
+              size="sm"
               square
               @click="setMode(mode === 'dark' ? 'light' : 'dark')"
             >
@@ -131,6 +132,7 @@ function onSelect(event: CustomEvent<{ id: string, checked?: boolean }>) {
               <template #trigger>
                 <PDSButton
                   appearance="outlined"
+                  size="sm"
                   square
                 >
                   <PDSIcon

@@ -441,7 +441,8 @@ function settle() {
   }
   if (needFit && nodes.value.length) {
     needFit = false
-    void fitView({ padding: 0.12, minZoom: view.value === 'all' ? 0.05 : 0.1, maxZoom: 1 })
+    // A wider margin on the left keeps the zoom buttons (top left) off the first nodes.
+    void fitView({ padding: { top: '12%', right: '12%', bottom: '12%', left: '15%' }, minZoom: view.value === 'all' ? 0.05 : 0.1, maxZoom: 1 })
   }
 }
 onNodesInitialized(settle)

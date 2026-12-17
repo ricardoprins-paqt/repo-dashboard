@@ -8,3 +8,8 @@ allowBuilds:
   esbuild: true
   unrs-resolver: true
   vue-demi: true
+minimumReleaseAgeExclude:
+  - "@paqtdesign/core@1.13.0"
+  - "@paqtdesign/vue@1.13.0"
+  - "@paqtdesign/nuxt@1.2.0"
+  - "@paqtdesign/themes@0.2.0"

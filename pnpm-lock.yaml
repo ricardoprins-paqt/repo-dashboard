@@ -15,17 +15,17 @@ importers:
         specifier: 1.8.0
         version: 1.8.0
       '@paqtdesign/core':
-        specifier: 1.12.0
-        version: 1.12.0(vue@3.5.43(typescript@5.9.3))
+        specifier: 1.13.0
+        version: 1.13.0(vue@3.5.43(typescript@5.9.3))
       '@paqtdesign/nuxt':
-        specifier: 1.1.3
-        version: 1.1.3(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/experimental@1.8.0(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/vue@1.12.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3)))(confbox@0.3.1)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.3)(mlly@1.8.2)(rolldown@1.2.13)(unplugin@3.4.0(esbuild@0.28.2)(rolldown@1.2.13)(rollup@4.64.5)(vite@8.3.4(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)))
+        specifier: 1.2.0
+        version: 1.2.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/experimental@1.8.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/vue@1.13.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3)))(confbox@0.3.1)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.3)(mlly@1.8.2)(rolldown@1.2.13)(unplugin@3.4.0(esbuild@0.28.2)(rolldown@1.2.13)(rollup@4.64.5)(vite@8.3.4(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)))
       '@paqtdesign/themes':
-        specifier: 0.1.1
-        version: 0.1.1(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))
+        specifier: 0.2.0
+        version: 0.2.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))
       '@paqtdesign/vue':
-        specifier: 1.12.0
-        version: 1.12.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3))
+        specifier: 1.13.0
+        version: 1.13.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3))
       '@vue-flow/background':
         specifier: 1.3.2
         version: 1.3.2(@vue-flow/core@1.48.2(vue@3.5.43(typescript@5.9.3)))(vue@3.5.43(typescript@5.9.3))
@@ -873,13 +873,10 @@ packages:
   '@oxc-project/types@0.153.0':
     resolution: {integrity: sha512-jSNrRIyvPVLL5E1z/tS5zLAprosGz/FuI1PWwEOz59j3E4TTTzSpqKb/RDGqJhhW0QHYISGXxq582wGx6T11Tw==}
 
-  '@paqtdesign/core@1.12.0':
-    resolution: {integrity: sha512-iAmgjsP834IJlabbz3zakAs5doEmm08hXwLGKShfVoPQTfDf7rOem6EEi0JRq361SVuoB6uEqx9AAlpR5ruN+A==, tarball: https://npm.pkg.github.com/download/@paqtdesign/core/1.12.0/6d44cd1576696a9319930d890d4ad652f18cbcff}
+  '@paqtdesign/core@1.13.0':
+    resolution: {integrity: sha512-CFLm9SeaD9RjBmhtZZO3Tf60zz/qRBQnSd1S3GEYlTp9zCpOiRU0DCE1U+oLYndHtKxxtmILs8Qmo4XuQh8TFQ==, tarball: https://npm.pkg.github.com/download/@paqtdesign/core/1.13.0/c515bce1f6efb8ce49f9fc1e3bc3c3770e043ebe}
     peerDependencies:
       vue: ^3.2.0
-    peerDependenciesMeta:
-      vue:
-        optional: true
 
   '@paqtdesign/experimental@1.8.0':
     resolution: {integrity: sha512-ciYACYGf6yy39WLU61UtlNHyQSky6pxI7E3qwz7ECn278f+xbkwPH6k+LtKZCd71QgL0UAV+XthE+TMaOew5uw==, tarball: https://npm.pkg.github.com/download/@paqtdesign/experimental/1.8.0/8da2a75a2a866da99a5626fbd2173fddfe570702}
@@ -888,23 +885,20 @@ packages:
       lit: ^3.0.0
       vue: ^3.5.0
 
-  '@paqtdesign/nuxt@1.1.3':
-    resolution: {integrity: sha512-UTrIT5kBUoboDbp4tCkKQOx6bKS2W9Dvk29zwMevLRcRFIAU+bBZcs6FO5UglGzwVl/E4xkuHtNQaV+bGYgxrQ==, tarball: https://npm.pkg.github.com/download/@paqtdesign/nuxt/1.1.3/4707a2e2f89398ca3150f026980ffa385bd37f5f}
+  '@paqtdesign/nuxt@1.2.0':
+    resolution: {integrity: sha512-mHN2mMIY/ceyQGTR4sQ+Y1jvQCv46shaZXxi1yB0iCNCtcEGbXGb9oa0nq4rZLJI7AzEWx75KL/FyWegWjNsIg==, tarball: https://npm.pkg.github.com/download/@paqtdesign/nuxt/1.2.0/d27354521e010d3200e4e79a42d51cf95f3b7b20}
     peerDependencies:
       '@paqtdesign/core': ^1.11.0
       '@paqtdesign/experimental': ^1.6.0
       '@paqtdesign/vue': ^1.9.0
-    peerDependenciesMeta:
-      '@paqtdesign/experimental':
-        optional: true
 
-  '@paqtdesign/themes@0.1.1':
-    resolution: {integrity: sha512-6IeeC/oAJrGTC/RIVnvJ1fnoCPdEhGYVuaCmwPAOv9jF2TApkuTIVv9KCXfWdga8EXtZW47lo1XbTMvdhgT8Vg==, tarball: https://npm.pkg.github.com/download/@paqtdesign/themes/0.1.1/c8482aefc4d1a72f2139d369fae3ba87e8941285}
+  '@paqtdesign/themes@0.2.0':
+    resolution: {integrity: sha512-d1XWtlvFlhVfzmGEyKKYHJx7cH+lutthqOHEJbHn7qLlS4nJca4ZaihhhpvkRmL1b9W5921nw6zOMk/5XsTZNg==, tarball: https://npm.pkg.github.com/download/@paqtdesign/themes/0.2.0/21af06341086ad286b3531562b51447da6adb823}
     peerDependencies:
       '@paqtdesign/core': ^1.12.0
 
-  '@paqtdesign/vue@1.12.0':
-    resolution: {integrity: sha512-D9R9ZVC5oe85+wqgvIxGVmrLjb6r15NcbKSJfAPE2q+4cLAa0X93cXywJ3U7x9k2ucan6NFXThMPSPX0VSJQkg==, tarball: https://npm.pkg.github.com/download/@paqtdesign/vue/1.12.0/454f9e292d079e3f1f484a3caa8108d071a1b4d6}
+  '@paqtdesign/vue@1.13.0':
+    resolution: {integrity: sha512-BtvaJKeUAOYwsDK9/b3NZy+oTeANI2GHiOxPyvu/DVj3yHUCxGVklVCxD6jbPWmJXX6/rE1M6qUx578Kjjj1BQ==, tarball: https://npm.pkg.github.com/download/@paqtdesign/vue/1.13.0/6373973346d1134f5d9e0dc1dff69b6e0af6de4c}
     peerDependencies:
       vue: ^3.5.0
 
@@ -5988,7 +5982,7 @@ snapshots:
 
   '@oxc-project/types@0.153.0': {}
 
-  '@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3))':
+  '@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3))':
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@tanstack/table-core': 9.3.1
@@ -5997,29 +5991,26 @@ snapshots:
       libphonenumber-js: 1.13.15
       lit: 3.3.3
       uqr: 0.1.3
-    optionalDependencies:
       vue: 3.5.43(typescript@5.9.3)
 
-  '@paqtdesign/experimental@1.8.0(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3))':
+  '@paqtdesign/experimental@1.8.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3))':
     dependencies:
-      '@paqtdesign/core': 1.12.0(vue@3.5.43(typescript@5.9.3))
+      '@paqtdesign/core': 1.13.0(vue@3.5.43(typescript@5.9.3))
       lit: 3.3.3
       uqr: 0.1.3
       vue: 3.5.43(typescript@5.9.3)
-    optional: true
 
-  '@paqtdesign/nuxt@1.1.3(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/experimental@1.8.0(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/vue@1.12.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3)))(confbox@0.3.1)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.3)(mlly@1.8.2)(rolldown@1.2.13)(unplugin@3.4.0(esbuild@0.28.2)(rolldown@1.2.13)(rollup@4.64.5)(vite@8.3.4(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)))':
+  '@paqtdesign/nuxt@1.2.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/experimental@1.8.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3)))(@paqtdesign/vue@1.13.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3)))(confbox@0.3.1)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.3)(mlly@1.8.2)(rolldown@1.2.13)(unplugin@3.4.0(esbuild@0.28.2)(rolldown@1.2.13)(rollup@4.64.5)(vite@8.3.4(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)))':
     dependencies:
       '@lit-labs/ssr': 4.1.0
       '@nuxt/kit': 4.6.1(@nuxt/schema@4.6.1)(confbox@0.3.1)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.3)(mlly@1.8.2)(rolldown@1.2.13)(unplugin@3.4.0(esbuild@0.28.2)(rolldown@1.2.13)(rollup@4.64.5)(vite@8.3.4(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)))
       '@nuxt/schema': 4.6.1
-      '@paqtdesign/core': 1.12.0(vue@3.5.43(typescript@5.9.3))
-      '@paqtdesign/vue': 1.12.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3))
+      '@paqtdesign/core': 1.13.0(vue@3.5.43(typescript@5.9.3))
+      '@paqtdesign/experimental': 1.8.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3))
+      '@paqtdesign/vue': 1.13.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3))
       parse5: 7.3.0
       postcss: 8.5.29
       postcss-selector-parser: 7.1.6
-    optionalDependencies:
-      '@paqtdesign/experimental': 1.8.0(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))(lit@3.3.3)(vue@3.5.43(typescript@5.9.3))
     transitivePeerDependencies:
       - '@types/node'
       - confbox
@@ -6032,14 +6023,14 @@ snapshots:
       - rolldown
       - unplugin
 
-  '@paqtdesign/themes@0.1.1(@paqtdesign/core@1.12.0(vue@3.5.43(typescript@5.9.3)))':
+  '@paqtdesign/themes@0.2.0(@paqtdesign/core@1.13.0(vue@3.5.43(typescript@5.9.3)))':
     dependencies:
-      '@paqtdesign/core': 1.12.0(vue@3.5.43(typescript@5.9.3))
+      '@paqtdesign/core': 1.13.0(vue@3.5.43(typescript@5.9.3))
 
-  '@paqtdesign/vue@1.12.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3))':
+  '@paqtdesign/vue@1.13.0(typescript@5.9.3)(vue@3.5.43(typescript@5.9.3))':
     dependencies:
       '@lit-labs/vue-utils': 0.1.3(typescript@5.9.3)
-      '@paqtdesign/core': 1.12.0(vue@3.5.43(typescript@5.9.3))
+      '@paqtdesign/core': 1.13.0(vue@3.5.43(typescript@5.9.3))
       vue: 3.5.43(typescript@5.9.3)
     transitivePeerDependencies:
       - typescript

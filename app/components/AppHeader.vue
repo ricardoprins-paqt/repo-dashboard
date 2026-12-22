@@ -26,6 +26,7 @@ const PAGES = [
   { to: '/ci', label: 'CI' },
   { to: '/lab', label: 'Lab loop' },
   { to: '/research', label: 'Research' },
+  { to: '/usage', label: 'Usage' },
 ]
 
 /** /ci/<repo> belongs to the CI page. */

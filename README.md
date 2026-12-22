@@ -116,6 +116,12 @@ looks like a token, password or key, and asks the local Claude Code CLI: `claude
 settings, in an empty folder, so it has no file or shell access. The answer (what failed, likely cause, kind, fix, how sure)
 is shown as an AI explanation and stored per run, so a second click is instant. It only runs on a click.
 
+## Usage
+
+`/usage` shows what the Claude sessions used per week: in total, per task, session and model, and how full the plan's weekly limit
+was. The status service in lss-tools collects the numbers from Claude Code's transcripts (`proxy/status/usage.py`); this page only
+shows them. The assistant's weekly analyses (pds-backlog `reports/usage/`) are linked at the bottom.
+
 ## Files
 
 Inbox items often point to a file or folder (a report, a plan, a folder of screenshots). `/files?path=<path>` shows it, so
